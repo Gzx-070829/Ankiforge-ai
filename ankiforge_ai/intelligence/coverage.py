@@ -15,7 +15,14 @@ MAX_COVERAGE_CARDS = 96
 MAX_COVERAGE_SECTIONS = 20_000
 _SAFE_POINT_ID = re.compile(r"^point-[a-f0-9]{16}$")
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
-_PRIORITIES = {"high", "medium", "low"}
+_PRIORITIES = {
+    "high",
+    "medium",
+    "low",
+    "essential",
+    "important",
+    "optional",
+}
 
 
 @dataclass(frozen=True, repr=False)
@@ -158,7 +165,7 @@ def assess_generation_coverage(
     missing_high = tuple(
         point_id
         for point_id, priority, _section_id in point_records
-        if priority == "high" and not counts_by_point[point_id]
+        if priority in {"high", "essential"} and not counts_by_point[point_id]
     )
     uncovered = tuple(
         section_id for section_id in sections if not counts_by_section[section_id]

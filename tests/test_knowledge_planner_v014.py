@@ -10,7 +10,11 @@ from ankiforge_ai.document import (
     DocumentSection,
     SourceLocation,
 )
-from ankiforge_ai.intelligence import analyze_document, chunk_document
+from ankiforge_ai.intelligence import (
+    KnowledgePointPriority,
+    analyze_document,
+    chunk_document,
+)
 from ankiforge_ai.intelligence.planning import (
     KnowledgePlan,
     KnowledgePointPlan,
@@ -161,7 +165,11 @@ class KnowledgePlannerV014Tests(unittest.TestCase):
         )
         self.assertEqual(
             tuple(point.priority for point in points[:3]),
-            ("high", "high", "high"),
+            (
+                KnowledgePointPriority.ESSENTIAL,
+                KnowledgePointPriority.ESSENTIAL,
+                KnowledgePointPriority.ESSENTIAL,
+            ),
         )
         normalized_titles = tuple(
             "".join(character.casefold() for character in point.title if character.isalnum())
@@ -206,6 +214,8 @@ class KnowledgePlannerV014Tests(unittest.TestCase):
                     "definition",
                     "process_steps",
                     "formula_rule",
+                    "code_understanding",
+                    "table_relationship",
                 },
             )
 
@@ -333,7 +343,7 @@ class KnowledgePlannerV014Tests(unittest.TestCase):
             + (
                 replace(
                     self.local.points[0],
-                    point_id="point-ffffffffffffffff",
+                    knowledge_point_id="point-ffffffffffffffff",
                 ),
             ),
         )
@@ -380,7 +390,7 @@ class KnowledgePlannerV014Tests(unittest.TestCase):
         source = self.local.points[0]
         cross_section = replace(
             source,
-            point_id="point-eeeeeeeeeeeeeeee",
+            knowledge_point_id="point-eeeeeeeeeeeeeeee",
             source_chunk_ids=(alpha.chunk_id, beta.chunk_id),
             source_locations=alpha.source_locations + beta.source_locations,
             section_id="alpha",
@@ -400,15 +410,21 @@ class KnowledgePlannerV014Tests(unittest.TestCase):
     def test_plan_models_freeze_sequences_and_enforce_reference_membership(self):
         point = self.local.points[0]
         frozen_point = KnowledgePointPlan(
-            point_id=point.point_id,
+            knowledge_point_id=point.point_id,
             title=point.title,
             point_type=point.point_type,
+            learning_goal=point.learning_goal,
             priority=point.priority,
             section_id=point.section_id,
             source_chunk_ids=list(point.source_chunk_ids),
             source_locations=list(point.source_locations),
-            recommended_template=point.recommended_template,
-            rationale=point.rationale,
+            recommended_template_id=point.recommended_template_id,
+            rationale_internal=point.rationale_internal,
+            coverage_status=point.coverage_status,
+            desired_card_count=point.desired_card_count,
+            optional_detail=point.optional_detail,
+            confidence=point.confidence,
+            reason_code=point.reason_code,
         )
         frozen_plan = KnowledgePlan(
             plan_id=self.local.plan_id,
@@ -416,6 +432,7 @@ class KnowledgePlannerV014Tests(unittest.TestCase):
             source="local",
             chunk_ids=list(self.local.chunk_ids),
             points=[frozen_point],
+            learning_intent=self.local.learning_intent,
         )
 
         self.assertIsInstance(frozen_point.source_chunk_ids, tuple)
@@ -452,12 +469,14 @@ class KnowledgePlannerV014Tests(unittest.TestCase):
         supported_templates = {
             "concept",
             "definition",
-            "exam_answer",
+            "exam",
             "quick_review",
             "compare_contrast",
             "process_steps",
             "formula_rule",
+            "code_understanding",
             "mistake_trap",
+            "table_relationship",
         }
 
         for point_type in supported_point_types:
@@ -469,13 +488,13 @@ class KnowledgePlannerV014Tests(unittest.TestCase):
         for template in supported_templates:
             with self.subTest(template=template):
                 self.assertEqual(
-                    replace(point, recommended_template=template).recommended_template,
+                    replace(point, recommended_template_id=template).recommended_template_id,
                     template,
                 )
         with self.assertRaisesRegex(ValueError, "point_type"):
             replace(point, point_type="arbitrary")
         with self.assertRaisesRegex(ValueError, "recommended_template"):
-            replace(point, recommended_template="arbitrary")
+            replace(point, recommended_template_id="arbitrary")
 
     def test_point_model_accepts_one_to_four_refs_and_caps_before_materializing(self):
         point = self.local.points[0]

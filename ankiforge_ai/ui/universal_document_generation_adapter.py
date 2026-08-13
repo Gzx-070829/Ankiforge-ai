@@ -14,7 +14,9 @@ from ..intelligence import (
     GenerationRun,
     IntelligenceLevel,
     KnowledgePlan,
+    LearningIntent,
     create_generation_run,
+    learning_intent_from_settings,
 )
 from ..intelligence.planning import build_local_knowledge_plan
 from ..pipeline.generation_settings import (
@@ -277,6 +279,8 @@ class BoundedProviderGenerationAdapter:
             source="llm",
             chunk_ids=plan.chunk_ids,
             points=ordered,
+            learning_intent=plan.learning_intent,
+            planning_version=plan.planning_version,
         )
 
     def critic_callback(self, run: GenerationRun) -> dict[str, dict]:
@@ -532,66 +536,24 @@ def build_imported_generation_run(
     level: IntelligenceLevel | str,
     request_id: int,
 ) -> GenerationRun:
-    selected = tuple(results)
-    if not selected or not all(
-        isinstance(result, DocumentImportWorkerResult) for result in selected
-    ):
-        raise ValueError("results must contain imported document results")
     if not isinstance(generation_settings, GenerationSettings):
         raise TypeError("generation_settings must be GenerationSettings")
     try:
         normalized_level = IntelligenceLevel(level)
     except (TypeError, ValueError):
         raise ValueError("level must be fast, standard, or deep") from None
+    selected = _validated_import_results(results)
+    plan = build_imported_knowledge_plan(
+        selected,
+        learning_intent=learning_intent_from_settings(generation_settings),
+    )
     chunks = tuple(chunk for result in selected for chunk in result.chunks)
-    if not chunks or len(chunks) > 48:
-        raise ValueError("document_too_complex")
-    if len({chunk.chunk_id for chunk in chunks}) != len(chunks):
-        raise ValueError("duplicate chunk identity")
-    local_plans = tuple(
-        build_local_knowledge_plan(
-            result.document,
-            result.chunks,
-            result.analysis,
-        )
-        for result in selected
-    )
-    points = tuple(
-        replace(
-            point,
-            section_id=(
-                "batch-section-"
-                + hashlib.sha256(
-                    f"{result.document.document_id}\x1f"
-                    f"{point.section_id}".encode("utf-8")
-                ).hexdigest()[:16]
-            ),
-        )
-        for result, plan in zip(selected, local_plans)
-        for point in plan.points
-    )
-    if not points or len(points) > 96:
-        raise ValueError("planning_failed")
-    digest_input = "\x1f".join(
-        (
-            *(result.document.document_id for result in selected),
-            *(chunk.chunk_id for chunk in chunks),
-            *(chunk.text for chunk in chunks),
-        )
-    )
-    digest = hashlib.sha256(digest_input.encode("utf-8")).hexdigest()
+    digest = _batch_digest(selected, chunks)
     document_id = f"batch-{digest[:16]}"
-    plan = KnowledgePlan(
-        plan_id=f"plan-{digest[16:32]}",
-        document_id=document_id,
-        source="local",
-        chunk_ids=tuple(chunk.chunk_id for chunk in chunks),
-        points=points,
-    )
     source_span_by_point_id = _build_source_span_map(
         selected,
         chunks,
-        points,
+        plan.points,
         batch_document_id=document_id,
     )
     run = create_generation_run(
@@ -617,6 +579,87 @@ def build_imported_generation_run(
         chunk_ids=plan.chunk_ids,
     )
     return replace(run, plan=plan)
+
+
+def build_imported_knowledge_plan(
+    results,
+    *,
+    learning_intent: LearningIntent,
+) -> KnowledgePlan:
+    selected = _validated_import_results(results)
+    if not isinstance(learning_intent, LearningIntent):
+        raise TypeError("learning_intent must be a LearningIntent")
+    chunks = tuple(chunk for result in selected for chunk in result.chunks)
+    local_plans = tuple(
+        build_local_knowledge_plan(
+            result.document,
+            result.chunks,
+            result.analysis,
+            learning_intent=learning_intent,
+        )
+        for result in selected
+    )
+    points = tuple(
+        replace(
+            point,
+            section_id=(
+                "batch-section-"
+                + hashlib.sha256(
+                    f"{result.document.document_id}\x1f"
+                    f"{point.section_id}".encode("utf-8")
+                ).hexdigest()[:16]
+            ),
+        )
+        for result, plan in zip(selected, local_plans)
+        for point in plan.points
+    )[: learning_intent.card_count.hard_max]
+    if not points or len(points) > 96:
+        raise ValueError("planning_failed")
+    digest = _batch_digest(selected, chunks)
+    document_id = f"batch-{digest[:16]}"
+    plan_digest = hashlib.sha256(
+        "\x1f".join(
+            (
+                digest,
+                learning_intent.goal.value,
+                learning_intent.depth.value,
+                *(point.point_id for point in points),
+            )
+        ).encode("utf-8")
+    ).hexdigest()
+    return KnowledgePlan(
+        plan_id=f"plan-{plan_digest[:16]}",
+        document_id=document_id,
+        source="local",
+        chunk_ids=tuple(chunk.chunk_id for chunk in chunks),
+        points=points,
+        learning_intent=learning_intent,
+    )
+
+
+def _validated_import_results(results) -> tuple[DocumentImportWorkerResult, ...]:
+    selected = tuple(results)
+    if not selected or not all(
+        isinstance(result, DocumentImportWorkerResult) for result in selected
+    ):
+        raise ValueError("results must contain imported document results")
+    chunks = tuple(chunk for result in selected for chunk in result.chunks)
+    if not chunks or len(chunks) > 48:
+        raise ValueError("document_too_complex")
+    if len({chunk.chunk_id for chunk in chunks}) != len(chunks):
+        raise ValueError("duplicate chunk identity")
+    return selected
+
+
+def _batch_digest(selected, chunks) -> str:
+    digest_input = "\x1f".join(
+        (
+            *(result.document.document_id for result in selected),
+            *(chunk.chunk_id for chunk in chunks),
+            *(chunk.text for chunk in chunks),
+        )
+    )
+    return hashlib.sha256(digest_input.encode("utf-8")).hexdigest()
 
 
 def drafts_from_generation_run(run: GenerationRun) -> tuple[BeginnerAICardDraft, ...]:
@@ -1011,5 +1054,6 @@ def _strip_json_fence(value: str) -> str:
 __all__ = [
     "BoundedProviderGenerationAdapter",
     "build_imported_generation_run",
+    "build_imported_knowledge_plan",
     "drafts_from_generation_run",
 ]
