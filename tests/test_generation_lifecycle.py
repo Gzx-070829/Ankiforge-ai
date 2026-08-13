@@ -3,6 +3,9 @@ from pathlib import Path
 import unittest
 
 import ankiforge_ai.workbench as workbench
+from ankiforge_ai.intelligence.generation_run import create_generation_run
+from ankiforge_ai.intelligence.models import IntelligenceLevel
+from ankiforge_ai.pipeline.generation_settings import GenerationSettings
 from ankiforge_ai.ui import intelligent_generation_task_controller as controller
 from ankiforge_ai.workbench.generation_lifecycle import (
     GenerationLifecycleResult,
@@ -10,6 +13,7 @@ from ankiforge_ai.workbench.generation_lifecycle import (
     apply_coverage_supplement,
     execute_generation_lifecycle,
     execute_failed_retry_lifecycle,
+    _generation_settings_from_run,
 )
 
 
@@ -56,6 +60,28 @@ class GenerationLifecycleArchitectureTests(unittest.TestCase):
             controller.IntelligentGenerationProgress,
             IntelligentGenerationProgress,
         )
+
+    def test_run_snapshot_rehydration_preserves_explicit_learning_intent_range(self):
+        expected = GenerationSettings(
+            card_count="fewer",
+            learning_goal="deep_understanding",
+            content_depth="detailed",
+            preferred_card_min=7,
+            preferred_card_max=10,
+            card_hard_max=12,
+        )
+        run = create_generation_run(
+            run_id="run-intent-rehydration",
+            request_id=1,
+            document_id="doc-intent-rehydration",
+            document_hash="a" * 64,
+            document_snapshot={},
+            settings_snapshot=expected.to_safe_dict(),
+            chunk_ids=("chunk-0000000000000001",),
+            level=IntelligenceLevel.STANDARD,
+        )
+
+        self.assertEqual(_generation_settings_from_run(run), expected)
 
 
 if __name__ == "__main__":

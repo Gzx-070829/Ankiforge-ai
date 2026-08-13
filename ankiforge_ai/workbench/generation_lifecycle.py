@@ -1015,9 +1015,30 @@ def _generation_settings_from_run(run: GenerationRun) -> GenerationSettings:
     snapshot = run.settings_snapshot
     values = {}
     defaults = GenerationSettings()
-    for name in ("card_mode", "card_count", "answer_length", "language"):
+    for name in (
+        "card_mode",
+        "card_count",
+        "answer_length",
+        "language",
+        "learning_goal",
+        "content_depth",
+    ):
         value = snapshot.get(name) if isinstance(snapshot, Mapping) else None
         values[name] = value if isinstance(value, str) else getattr(defaults, name)
+    count_names = (
+        "preferred_card_min",
+        "preferred_card_max",
+        "card_hard_max",
+    )
+    count_values = tuple(
+        snapshot.get(name) if isinstance(snapshot, Mapping) else None
+        for name in count_names
+    )
+    if all(
+        isinstance(value, int) and not isinstance(value, bool)
+        for value in count_values
+    ):
+        values.update(zip(count_names, count_values))
     try:
         return GenerationSettings(**values)
     except ValueError:
