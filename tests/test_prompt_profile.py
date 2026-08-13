@@ -82,7 +82,7 @@ class PromptProfileTests(unittest.TestCase):
         rendered = str(payload)
 
         self.assertIn("definition", rendered.casefold())
-        self.assertIn("Create at most 3", rendered)
+        self.assertIn("Create at most 5", rendered)
         self.assertIn("English", rendered)
         self.assertNotIn(runtime.api_key, rendered)
 

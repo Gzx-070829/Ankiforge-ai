@@ -96,7 +96,7 @@ class PromptProfileV4Tests(unittest.TestCase):
         )
         prompt = profile.as_prompt_text()
 
-        self.assertEqual(profile.card_limit, 3)
+        self.assertEqual(profile.card_limit, 5)
         self.assertIn("Simplified Chinese", prompt)
         for phrase in (
             "one knowledge point",

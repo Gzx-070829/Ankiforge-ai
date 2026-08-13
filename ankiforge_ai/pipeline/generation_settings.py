@@ -24,6 +24,19 @@ CARD_MODES = (
 CARD_COUNTS = ("auto", "fewer", "balanced", "more")
 ANSWER_LENGTHS = ("short", "medium")
 OUTPUT_LANGUAGES = ("auto", "zh", "en")
+LEARNING_GOALS = (
+    "core_understanding",
+    "systematic_learning",
+    "exam_review",
+    "deep_understanding",
+)
+CONTENT_DEPTHS = ("core", "standard", "detailed")
+_CARD_COUNT_RANGES = {
+    "auto": (4, 8, 8),
+    "fewer": (3, 5, 5),
+    "balanced": (4, 8, 8),
+    "more": (8, 16, 16),
+}
 
 
 @dataclass(frozen=True, repr=False)
@@ -241,19 +254,45 @@ class GenerationSettings:
     card_count: str = "balanced"
     answer_length: str = "short"
     language: str = "auto"
+    learning_goal: str = "core_understanding"
+    content_depth: str = "standard"
+    preferred_card_min: int | None = None
+    preferred_card_max: int | None = None
+    card_hard_max: int | None = None
 
     def __post_init__(self) -> None:
         _validate_choice(self.card_mode, CARD_MODES, "card_mode")
         _validate_choice(self.card_count, CARD_COUNTS, "card_count")
         _validate_choice(self.answer_length, ANSWER_LENGTHS, "answer_length")
         _validate_choice(self.language, OUTPUT_LANGUAGES, "language")
+        _validate_choice(self.learning_goal, LEARNING_GOALS, "learning_goal")
+        _validate_choice(self.content_depth, CONTENT_DEPTHS, "content_depth")
+        count_values = (
+            self.preferred_card_min,
+            self.preferred_card_max,
+            self.card_hard_max,
+        )
+        if any(value is None for value in count_values):
+            if not all(value is None for value in count_values):
+                raise ValueError("all explicit card count bounds must be provided together")
+            preferred_min, preferred_max, hard_max = _CARD_COUNT_RANGES[self.card_count]
+            object.__setattr__(self, "preferred_card_min", preferred_min)
+            object.__setattr__(self, "preferred_card_max", preferred_max)
+            object.__setattr__(self, "card_hard_max", hard_max)
+        else:
+            _validate_card_count_range(*count_values)
 
-    def to_safe_dict(self) -> dict[str, str]:
+    def to_safe_dict(self) -> dict[str, object]:
         return {
             "card_mode": self.card_mode,
             "card_count": self.card_count,
             "answer_length": self.answer_length,
             "language": self.language,
+            "learning_goal": self.learning_goal,
+            "content_depth": self.content_depth,
+            "preferred_card_min": self.preferred_card_min,
+            "preferred_card_max": self.preferred_card_max,
+            "card_hard_max": self.card_hard_max,
         }
 
 
@@ -288,11 +327,21 @@ def coerce_generation_settings(
 
 def card_limit_for_settings(settings: Optional[GenerationSettings] = None) -> int:
     resolved = coerce_generation_settings(settings)
-    return {"auto": 5, "fewer": 3, "balanced": 5, "more": 8}[
-        resolved.card_count
-    ]
+    return resolved.card_hard_max
 
 
 def _validate_choice(value: str, choices: tuple[str, ...], name: str) -> None:
     if not isinstance(value, str) or value not in choices:
         raise ValueError(f"{name} must be one of: {', '.join(choices)}.")
+
+
+def _validate_card_count_range(
+    preferred_min: object,
+    preferred_max: object,
+    hard_max: object,
+) -> None:
+    values = (preferred_min, preferred_max, hard_max)
+    if any(isinstance(value, bool) or not isinstance(value, int) for value in values):
+        raise ValueError("card count bounds must be integers")
+    if not 0 < preferred_min <= preferred_max <= hard_max <= 30:
+        raise ValueError("card count bounds must satisfy 0 < min <= max <= hard_max <= 30")
