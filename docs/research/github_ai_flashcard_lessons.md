@@ -1,0 +1,66 @@
+# GitHub AI flashcard product lessons
+
+Research date: 2026-08-13. This is a source-linked product-research record,
+not an endorsement or a claim that the compared projects have equivalent
+security, quality, or maintenance guarantees. “Risk/trade-off” entries and
+AnkiForge choices are product inferences from the cited primary-source
+descriptions.
+
+## Decision matrix
+
+| Project | Active | Main Workflow | Proven Strength | User Pain | Borrow | Do Not Copy |
+| --- | --- | --- | --- | --- | --- | --- |
+| [raine/anki-llm](https://github.com/raine/anki-llm) ([releases](https://github.com/raine/anki-llm/releases)) | README/repository available; release surface checked 2026-08-13. | Bulk-process, generate, and improve cards with LLM/TTS, with file workflows, deck updates, and review. | Reviewable workflow and human selection alongside generation. | AnkiForge risk/trade-off: direct updates can mutate a user's current deck/cards. | Preview and user selection before creating cards. | Directly mutate existing cards or decks. |
+| [a-sinkevich/book2anki](https://github.com/a-sinkevich/book2anki) ([releases](https://github.com/a-sinkevich/book2anki/releases)) | README/repository available; release surface checked 2026-08-13. | Convert EPUB/PDF, articles, and YouTube material to cards; supports vocabulary extraction and several LLM setups. | Broad source-to-card workflow. | AnkiForge risk/trade-off: README documents provider keys in `~/.book2anki.env` and setup choices add burden. | Broad import intent and source-aware generation. | Persist provider secrets or require complex provider/dependency setup. |
+| [2anki/2anki.net](https://github.com/2anki/2anki.net) ([releases](https://github.com/2anki/2anki.net/releases)) | README/repository available; release surface checked 2026-08-13. | Drop Notion, HTML, Markdown, and other material in; receive a clean `.apkg`. | Low-friction, no-technical-skill import. | AnkiForge risk/trade-off: web-service upload dependency and export can displace in-Anki review. | Simple intake and clear output. | Require uploads or use deck export as the review experience. |
+| [PndaMan/cortex](https://github.com/PndaMan/cortex) ([issues](https://github.com/PndaMan/cortex/issues)) | README/repository available; issues surface checked 2026-08-13. | Local-first study OS: Subjects → Topics → Sources; generate cheatsheets, flashcards, quizzes, audio, and more. | Organized, local-first source grounding. | AnkiForge risk/trade-off: platform-scale scope is too broad for an add-on. | Lightweight learning intent and source organization. | A parallel desktop study platform or feature sprawl. |
+| [FleggaBDog69/Ankisstant](https://github.com/FleggaBDog69/Ankisstant) | README/repository available; activity link checked 2026-08-13. | Map missed QBank questions to a user's cards, re-rate for tomorrow, log gaps, browse topics, and create cards in Anki. | Explicit learning-gap guidance tied to the user's deck. | AnkiForge risk/trade-off: re-rating mutates existing scheduling data; mastery claims can overreach. | Explicit learning-gap prompts and card-creation context. | Re-rate existing cards or claim objective mastery. |
+| [PromtEngineer/Anki_FlashCard_Generator](https://github.com/PromtEngineer/Anki_FlashCard_Generator) | README/repository available; activity link checked 2026-08-13. | Put PDFs in a folder, run one script, receive `flashcards.txt`. | Deterministic input/output path. | AnkiForge risk/trade-off: one-shot batch output lacks an explicit review/write gate and assumes PDFs. | Clear, deterministic handoff between input and draft output. | One giant prompt, blind batch writes, or PDF-only intake. |
+| [docling-project/docling](https://github.com/docling-project/docling) ([issues](https://github.com/docling-project/docling/issues)) | README/repository available; issues surface checked 2026-08-13. | Advanced document conversion and understanding. | Structured-document and intermediate-representation lessons. | AnkiForge risk/trade-off: models and optional dependencies add a heavy footprint. | Preserve structured source context where available. | Bundle its model stack and optional dependency tree in the core add-on. |
+| [microsoft/markitdown](https://github.com/microsoft/markitdown) ([issues](https://github.com/microsoft/markitdown/issues)) | README/repository available; issues surface checked 2026-08-13. | Convert files to Markdown for LLM/text-analysis workflows. | Useful normalization concept across file types. | README warns I/O occurs with process privileges; auto-install and unbounded I/O are AnkiForge risks. | Normalize supported text into a bounded intermediate representation. | Auto-install/bundle converters or permit unbounded I/O. |
+| [feyninc/chonkie](https://github.com/feyninc/chonkie) | README/repository available; activity link checked 2026-08-13. | Chunking library/ecosystem with multiple strategies and integrations. | Bounded semantic chunking ideas. | AnkiForge risk/trade-off: adopting an ecosystem adds RAG/dependency complexity. | Small, bounded chunks when source length requires them. | A RAG/chunking dependency ecosystem in v0.16. |
+
+## Common successful patterns
+
+- Keep a reviewable draft boundary: `anki-llm` demonstrates that generation and
+  human selection can coexist before changes are made.
+- Ground cards in material the learner supplied. Cortex's local-first sources
+  and Book2Anki's source-to-card framing support this direction.
+- Reduce friction with an understandable, deterministic intake/output path;
+  2anki and the PDF-folder script each make the next action obvious.
+- Treat source normalization and bounded chunks as implementation concepts, not
+  a reason to ship a full document-processing platform.
+
+## Common failure patterns
+
+- Persistent provider keys and direct deck/scheduling mutations make a local
+  add-on less safe to adopt or undo.
+- A one-giant-prompt batch flow can conceal quality problems until after output;
+  it needs a preview and explicit user write decision.
+- Web uploads, heavyweight conversion stacks, RAG ecosystems, and a parallel
+  study OS expand the trust and maintenance surface beyond this release.
+
+## AnkiForge decisions
+
+| Decision | Decision record |
+| --- | --- |
+| **Adopt** | A preview-first, human-selection gate and source grounding. Inference: these preserve learner control while using the demonstrated reviewable and source-organized workflows. |
+| **Adapt** | Learning intent/gap framing, deck-style ideas, normalized source text, and bounded depth/chunking into a local Anki add-on. Inference: retain the useful interaction without reproducing a separate platform. |
+| **Reject** | Persistent secrets, old-card or scheduling mutation, web-upload dependence, and one-giant-prompt blind writes. These conflict with a safe create-only workflow. |
+| **Defer** | OCR/heavy document models, a RAG/chunking dependency ecosystem, chat-platform expansion, and external conversion binaries. These may be reconsidered only with a bounded integration design. |
+
+## Supporting primary sources
+
+- [Open Cognition](https://github.com/lfnovo/open-cognition) describes a local
+  AI learning system spanning saved outputs, a knowledge graph, spaced
+  repetition, and Feynman-style gap sessions. AnkiForge inference: borrow
+  learner-owned intent/gap framing, not automatic capture or a persistent
+  mastery model.
+- [Pandoc](https://github.com/jgm/pandoc) describes universal markup
+  conversion across many formats. AnkiForge inference: use the principle of a
+  normalized intermediate representation, while deferring an external binary.
+
+The matrix uses the official repository, release, and issue links above as the
+minimum primary-source set. Activity wording intentionally records only that
+the applicable public surface was checked on 2026-08-13; it does not infer
+commit recency, release volume, or issue outcomes.
