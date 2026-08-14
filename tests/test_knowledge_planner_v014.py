@@ -380,7 +380,6 @@ class KnowledgePlannerV014Tests(unittest.TestCase):
                 self.document,
                 self.chunks,
                 self.analysis,
-                learning_intent=self.local.learning_intent,
             ),
         )
         self.assertIsNot(result, invalid_fallback)

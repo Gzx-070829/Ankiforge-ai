@@ -154,6 +154,27 @@ class KnowledgePlannerCanonicalModelTests(unittest.TestCase):
         with self.assertRaises(AttributeError):
             point.point_id = "point-fedcba9876543210"
 
+    def test_knowledge_plan_preserves_existing_positional_field_order(self):
+        intent = LearningIntent(
+            LearningGoal.DEEP_UNDERSTANDING,
+            ContentDepth.DETAILED,
+            CardCountPreference(8, 12, 12),
+        )
+
+        plan = KnowledgePlan(
+            "plan-0123456789abcdef",
+            "doc-normalization",
+            "local",
+            self.point.source_chunk_ids,
+            (self.point,),
+            intent,
+            "v0.16",
+        )
+
+        self.assertEqual(plan.learning_intent, intent)
+        self.assertEqual(plan.planning_version, "v0.16")
+        self.assertEqual(plan.omitted_essential_points, ())
+
     def test_canonical_model_rejects_invalid_bounds_enums_and_references(self):
         invalid_changes = (
             {"priority": "high"},
@@ -481,6 +502,24 @@ class KnowledgePlannerLLMCompatibilityTests(unittest.TestCase):
         )
         self.assertEqual(rebuilt, expected)
         self.assertEqual(rebuilt.learning_intent, self.intent)
+
+    def test_malformed_no_intent_input_preserves_legacy_default_planner_path(self):
+        rebuilt = parse_llm_knowledge_plan(
+            None,
+            self.document,
+            self.chunks,
+        )
+        legacy_default = build_local_knowledge_plan(
+            self.document,
+            self.chunks,
+            self.analysis,
+        )
+
+        self.assertEqual(rebuilt, legacy_default)
+        self.assertEqual(
+            tuple(point.point_id for point in rebuilt.points),
+            tuple(point.point_id for point in legacy_default.points),
+        )
 
 
 class ImportedKnowledgePlanTests(unittest.TestCase):

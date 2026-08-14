@@ -84,10 +84,14 @@ def parse_llm_knowledge_plan(
     )
     if not isinstance(intent, LearningIntent):
         raise TypeError("learning_intent must be a LearningIntent or None")
+    has_meaningful_intent = learning_intent is not None or (
+        isinstance(fallback_plan, KnowledgePlan)
+        and fallback_plan.learning_intent != LearningIntent()
+    )
     local_fallback = build_local_knowledge_plan(
         document,
         resolved_chunks,
-        learning_intent=intent,
+        **({"learning_intent": intent} if has_meaningful_intent else {}),
     )
     fallback = (
         fallback_plan

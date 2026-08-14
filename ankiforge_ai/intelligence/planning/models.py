@@ -293,9 +293,9 @@ class KnowledgePlan:
     source: str
     chunk_ids: tuple[str, ...]
     points: tuple[KnowledgePointPlan, ...]
-    omitted_essential_points: tuple[OmittedKnowledgePointRecord, ...] = ()
     learning_intent: LearningIntent = field(default_factory=LearningIntent)
     planning_version: str = "v0.16"
+    omitted_essential_points: tuple[OmittedKnowledgePointRecord, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.plan_id, str) or not _SAFE_PLAN_ID.fullmatch(
