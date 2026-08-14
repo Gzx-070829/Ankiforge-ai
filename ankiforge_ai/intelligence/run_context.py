@@ -27,7 +27,10 @@ _DECK_STYLE_KEYS = frozenset({
     "answer_density_band", "language_tendency_band",
 })
 _SAFE_POINT_ID = re.compile(r"^point-[a-f0-9]{16}$")
-_SAFE_STATUS = frozenset({"planned", "generated", "covered", "partially_covered", "missing", "discarded", "blocked"})
+_SAFE_STATUS = frozenset({
+    "planned", "generated", "covered", "partially_covered", "missing", "discarded", "blocked",
+    "unknown", "mastered", "uncertain", "needs_review",
+})
 
 
 def build_safe_run_settings_snapshot(*, generation_settings: Mapping[str, object], learning_intent: LearningIntent,

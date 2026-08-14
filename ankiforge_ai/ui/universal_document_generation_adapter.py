@@ -15,12 +15,14 @@ from ..intelligence import (
     GenerationRun,
     IntelligenceLevel,
     KnowledgePlan,
+    KnowledgeGapAssessment,
     KnowledgePointPriority,
     LearningIntent,
     DECK_STYLE_PREFERENCE_ROLE,
     DeckStyleProfile,
     create_generation_run,
     build_safe_run_settings_snapshot,
+    knowledge_gap_status_payload,
     learning_intent_from_settings,
 )
 from ..intelligence.planning import (
@@ -592,11 +594,14 @@ def build_imported_generation_run(
     learning_intent: LearningIntent | None = None,
     plan_override: KnowledgePlan | None = None,
     deck_style_profile: DeckStyleProfile = DeckStyleProfile(),
+    gap_assessment: KnowledgeGapAssessment | None = None,
 ) -> GenerationRun:
     if not isinstance(generation_settings, GenerationSettings):
         raise TypeError("generation_settings must be GenerationSettings")
     if not isinstance(deck_style_profile, DeckStyleProfile):
         raise TypeError("deck_style_profile must be a DeckStyleProfile")
+    if gap_assessment is not None and not isinstance(gap_assessment, KnowledgeGapAssessment):
+        raise TypeError("gap_assessment must be a KnowledgeGapAssessment or None")
     try:
         normalized_level = IntelligenceLevel(level)
     except (TypeError, ValueError):
@@ -614,6 +619,10 @@ def build_imported_generation_run(
             plan_override, selected, learning_intent=resolved_intent
         )
     )
+    if gap_assessment is not None and not set(
+        knowledge_gap_status_payload(gap_assessment)
+    ).issubset({point.point_id for point in plan.points}):
+        raise ValueError("gap_assessment references points outside the plan")
     chunks = tuple(chunk for result in selected for chunk in result.chunks)
     digest = _batch_digest(selected, chunks)
     document_id = f"batch-{digest[:16]}"
@@ -643,6 +652,10 @@ def build_imported_generation_run(
             intelligence_level=normalized_level,
             document_count=len(selected),
             deck_style_payload=deck_style_profile.to_provider_payload(),
+            gap_status_by_point_id=(
+                knowledge_gap_status_payload(gap_assessment)
+                if gap_assessment is not None else None
+            ),
         ),
         level=normalized_level,
         chunk_ids=plan.chunk_ids,
