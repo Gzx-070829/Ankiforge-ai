@@ -679,6 +679,7 @@ class V016GenerationIntegrationTests(unittest.TestCase):
 
     def test_standard_and_deep_all_zero_plan_completes_without_provider_or_reservation(self):
         from ankiforge_ai.intelligence import (
+            CoverageStatus,
             IntelligenceLevel,
             learning_intent_from_settings,
         )
@@ -772,6 +773,227 @@ class V016GenerationIntegrationTests(unittest.TestCase):
                     len(completed.coverage_report.point_results),
                     len(all_zero_plan.points),
                 )
+                self.assertTrue(all(
+                    result.status is CoverageStatus.PLANNED
+                    for result in completed.coverage_report.point_results
+                ))
+                self.assertEqual(
+                    completed.coverage_report.missing_high_priority_point_ids,
+                    (),
+                )
+                self.assertFalse(
+                    completed.coverage_report.supplement_recommended
+                )
+
+    def test_planner_reverse_order_reorders_only_positive_quota_slots(self):
+        from ankiforge_ai.intelligence import (
+            IntelligenceLevel,
+            learning_intent_from_settings,
+        )
+        from ankiforge_ai.pipeline.generation_settings import GenerationSettings
+        from ankiforge_ai.ui.beginner_ai_card_drafts import (
+            BeginnerAIProviderRuntimeSettings,
+        )
+        from ankiforge_ai.ui.universal_document_generation_adapter import (
+            BoundedProviderGenerationAdapter,
+            build_imported_generation_run,
+            build_imported_knowledge_plan,
+        )
+        from ankiforge_ai.workbench.generation_lifecycle import (
+            execute_generation_lifecycle,
+        )
+
+        result = self._worker_result()
+        settings = GenerationSettings(card_mode="auto", card_count="fewer")
+        intent = learning_intent_from_settings(settings)
+        local_plan = build_imported_knowledge_plan(
+            (result,),
+            learning_intent=intent,
+        )
+        adjusted_plan = replace(
+            local_plan,
+            points=tuple(
+                replace(
+                    point,
+                    desired_card_count=(0 if index % 2 else 1),
+                )
+                for index, point in enumerate(local_plan.points)
+            ),
+        )
+        original_ids = tuple(point.point_id for point in adjusted_plan.points)
+        positive_ids = tuple(
+            point.point_id
+            for point in adjusted_plan.points
+            if point.desired_card_count > 0
+        )
+        zero_slots = {
+            index: point.point_id
+            for index, point in enumerate(adjusted_plan.points)
+            if point.desired_card_count == 0
+        }
+        provider_calls = []
+
+        class ReversePlannerProvider:
+            def complete_json(self, **kwargs):
+                request = json.loads(kwargs["user_prompt"])
+                provider_calls.append(kwargs["purpose"])
+                if kwargs["purpose"] == "planner":
+                    return {
+                        "point_ids": list(reversed([
+                            point["point_id"]
+                            for point in request["points"]
+                        ]))
+                    }
+                if kwargs["purpose"] == "generate":
+                    return {"cards": []}
+                raise AssertionError(kwargs["purpose"])
+
+        adapter = BoundedProviderGenerationAdapter(
+            runtime_settings=BeginnerAIProviderRuntimeSettings(
+                provider_name="Fake",
+                base_url="https://provider.invalid/v1",
+                model="fake-model",
+                api_key="session-secret",
+            ),
+            generation_settings=settings,
+            provider_client_factory=ReversePlannerProvider,
+        )
+        run = build_imported_generation_run(
+            (result,),
+            generation_settings=settings,
+            level=IntelligenceLevel.STANDARD,
+            request_id=35,
+            learning_intent=intent,
+            plan_override=adjusted_plan,
+        )
+
+        completed = execute_generation_lifecycle(
+            run,
+            planner_callback=adapter.planner_callback,
+            generator_callback=adapter,
+            critic_callback=adapter.critic_callback,
+            supplement_callback=None,
+        ).run
+
+        completed_ids = tuple(point.point_id for point in completed.plan.points)
+        self.assertNotEqual(tuple(reversed(original_ids)), completed_ids)
+        self.assertEqual(
+            tuple(
+                point.point_id
+                for point in completed.plan.points
+                if point.desired_card_count > 0
+            ),
+            tuple(reversed(positive_ids)),
+        )
+        for index, point_id in zero_slots.items():
+            self.assertEqual(completed_ids[index], point_id)
+            self.assertEqual(completed.plan.points[index].desired_card_count, 0)
+        self.assertEqual(set(completed_ids), set(original_ids))
+        self.assertEqual(provider_calls.count("planner"), 1)
+
+    def test_panel_treats_completed_all_zero_run_as_successful_noop(self):
+        from ankiforge_ai.intelligence import (
+            IntelligenceLevel,
+            learning_intent_from_settings,
+        )
+        from ankiforge_ai.pipeline.generation_settings import GenerationSettings
+        from ankiforge_ai.ui.product_i18n import PRODUCT_COPY
+        from ankiforge_ai.ui.universal_document_generation_adapter import (
+            build_imported_generation_run,
+            build_imported_knowledge_plan,
+        )
+        from ankiforge_ai.workbench.generation_lifecycle import (
+            execute_generation_lifecycle,
+        )
+
+        result = self._worker_result()
+        settings = GenerationSettings(card_mode="auto", card_count="fewer")
+        intent = learning_intent_from_settings(settings)
+        plan = build_imported_knowledge_plan(
+            (result,),
+            learning_intent=intent,
+        )
+        zero_plan = replace(
+            plan,
+            points=tuple(
+                replace(point, desired_card_count=0)
+                for point in plan.points
+            ),
+        )
+        run = build_imported_generation_run(
+            (result,),
+            generation_settings=settings,
+            level=IntelligenceLevel.STANDARD,
+            request_id=36,
+            learning_intent=intent,
+            plan_override=zero_plan,
+        )
+        forbidden = lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("provider callback must not run")
+        )
+        completed = execute_generation_lifecycle(
+            run,
+            planner_callback=forbidden,
+            generator_callback=forbidden,
+            critic_callback=forbidden,
+            supplement_callback=forbidden,
+        ).run
+
+        class Session:
+            closed = False
+
+            def __init__(self):
+                self.errors = []
+                self.successful_noops = 0
+                self.candidate_card_previews = ()
+
+            def record_document_intelligence_artifacts(self, **_kwargs):
+                return None
+
+            def record_ai_card_draft_error(self, *args):
+                self.errors.append(args)
+
+            def complete_ai_candidate_generation_without_cards(self):
+                self.successful_noops += 1
+
+        messages = []
+        panel = object.__new__(self.panel_module.CardMakerPanel)
+        panel._disposed = False
+        panel.session = Session()
+        panel._document_import_queue = SimpleNamespace(
+            successful_results=(result,)
+        )
+        panel._current_intelligence_estimate_view = None
+        panel._last_intelligence_run = None
+        panel._review_context_by_candidate_id = {"stale": {}}
+        panel._set_generation_message = (
+            lambda key, **values: messages.append((key, values))
+        )
+        panel.generation_progress_label = _Label()
+        panel.retry_failed_generation_btn = _Fake()
+        panel._refresh_product_state = lambda: None
+        panel._render_cards = lambda: None
+        panel.language = "en"
+
+        panel._handle_intelligent_generation_completion(
+            SimpleNamespace(run=completed, error_code=None)
+        )
+
+        self.assertEqual(panel.session.errors, [])
+        self.assertEqual(panel.session.successful_noops, 1)
+        self.assertEqual(
+            messages,
+            [("knowledge_gap_no_cards_requested", {})],
+        )
+        self.assertEqual(panel._review_context_by_candidate_id, {})
+        self.assertEqual(
+            PRODUCT_COPY["zh"]["knowledge_gap_no_cards_requested"],
+            "本次自评后无需生成卡片",
+        )
+        self.assertEqual(
+            PRODUCT_COPY["en"]["knowledge_gap_no_cards_requested"],
+            "No cards requested after this self-assessment.",
+        )
 
     def test_multi_batch_quota_aggregation_and_exhausted_supplement_are_no_call(self):
         from ankiforge_ai.intelligence import (

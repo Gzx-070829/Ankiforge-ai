@@ -527,7 +527,7 @@ def complete_run(run: GenerationRun) -> GenerationRun:
     if not any(
         reservation.purpose is CallPurpose.GENERATE
         for reservation in run.call_budget.reservations
-    ) and not _plan_has_zero_generation_quota(run.plan):
+    ) and not _run_needs_no_generation_call(run.plan, run.chunks):
         raise ValueError("generation_call_not_reserved")
     status = (
         GenerationRunStatus.PARTIAL
@@ -638,7 +638,7 @@ def _validate_run_coherence(
         if not any(
             reservation.purpose is CallPurpose.GENERATE
             for reservation in call_budget.reservations
-        ) and not _plan_has_zero_generation_quota(plan):
+        ) and not _run_needs_no_generation_call(plan, chunks):
             raise ValueError("generation_call_not_reserved")
     if stage in {
         GenerationStage.REVIEWING,
@@ -695,10 +695,15 @@ def _validate_run_coherence(
         raise ValueError("call reservation is incoherent with the run stage")
 
 
-def _plan_has_zero_generation_quota(plan: object) -> bool:
+def _run_needs_no_generation_call(
+    plan: object,
+    chunks: tuple[ChunkGenerationSnapshot, ...],
+) -> bool:
     from .planning.models import KnowledgePlan
 
     if not isinstance(plan, KnowledgePlan) or not plan.points:
+        return False
+    if any(chunk.cards for chunk in chunks):
         return False
     values = tuple(
         point.desired_card_count for point in plan.points

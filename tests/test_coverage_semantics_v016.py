@@ -18,6 +18,32 @@ CARDS = (
 
 
 class CoverageSemanticsV016Tests(unittest.TestCase):
+    def test_zero_quota_point_remains_planned_without_missing_or_supplement(self):
+        point = {
+            "point_id": POINT_ONE,
+            "priority": "essential",
+            "section_id": "alpha",
+            "desired_card_count": 0,
+        }
+
+        report = assess_generation_coverage(
+            (point,),
+            (),
+            section_ids=("alpha",),
+            max_cards=8,
+        )
+
+        self.assertIs(report.point(POINT_ONE).status, CoverageStatus.PLANNED)
+        self.assertEqual(report.missing_high_priority_point_ids, ())
+        self.assertFalse(report.supplement_recommended)
+        summary = next(
+            item
+            for item in report.priority_summaries
+            if item.priority.value == "essential"
+        )
+        self.assertEqual(summary.planned, 1)
+        self.assertEqual(summary.missing, 0)
+
     def test_generation_and_review_keep_discard_transitions_are_distinct(self):
         generated = assess_generation_coverage(POINTS, CARDS, section_ids=("alpha", "beta"), max_cards=8)
         self.assertIs(generated.point(POINT_ONE).status, CoverageStatus.GENERATED)

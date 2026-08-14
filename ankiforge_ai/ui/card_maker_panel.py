@@ -32,6 +32,7 @@ from ..intelligence import (
     CoverageStatus,
     DeckStyleProfile,
     GenerationStage,
+    GenerationRunStatus,
     IntelligenceLevel,
     KnowledgePointPriority,
     KnowledgeStatus,
@@ -2291,7 +2292,25 @@ class CardMakerPanel(QWidget):
             run=run,
         )
         drafts = drafts_from_generation_run(run)
-        if completion.error_code is not None or not drafts:
+        plan_points = getattr(run.plan, "points", ())
+        successful_zero_card_run = (
+            completion.error_code is None
+            and run.stage is GenerationStage.COMPLETED
+            and run.status is GenerationRunStatus.COMPLETED
+            and not run.cards
+            and bool(plan_points)
+            and all(
+                type(point.desired_card_count) is int
+                and point.desired_card_count == 0
+                for point in plan_points
+            )
+        )
+        if successful_zero_card_run:
+            self.session.complete_ai_candidate_generation_without_cards()
+            self._review_context_by_candidate_id = {}
+            self._set_generation_message("knowledge_gap_no_cards_requested")
+            self._render_cards()
+        elif completion.error_code is not None or not drafts:
             self.session.record_ai_card_draft_error(
                 BeginnerAIGenerationState.PROVIDER_ERROR,
                 completion.error_code or "empty_cards",

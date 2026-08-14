@@ -72,6 +72,40 @@ class GenerationRunV014Tests(unittest.TestCase):
             chunk_ids=("chunk-0123456789abcdef", "chunk-fedcba9876543210"),
         )
 
+    def make_all_zero_plan_run_with_card(self):
+        from tests.test_knowledge_gap_v016 import _plan
+
+        plan = _plan()
+        zero_plan = replace(
+            plan,
+            points=tuple(
+                replace(point, desired_card_count=0)
+                for point in plan.points
+            ),
+        )
+        run = replace(
+            self.make_run(level=IntelligenceLevel.FAST),
+            plan=zero_plan,
+        )
+        run = transition_run(run, GenerationStage.PLANNING)
+        run = transition_run(run, GenerationStage.GENERATING)
+        first_point = zero_plan.points[0]
+        card = {
+            "candidate_id": "card-zero-quota-invariant",
+            "point_id": first_point.point_id,
+            "section_id": first_point.section_id,
+        }
+        for index, chunk in enumerate(run.chunks):
+            run = start_chunk(run, chunk.chunk_id)
+            run = succeed_chunk(
+                run,
+                chunk.chunk_id,
+                (card,) if index == 0 else (),
+            )
+        run = transition_run(run, GenerationStage.REVIEWING)
+        run = transition_run(run, GenerationStage.CHECKING_COVERAGE)
+        return transition_run(run, GenerationStage.DEDUPLICATING)
+
     def test_factory_copies_nested_snapshots_and_exposes_no_mutable_sequences(self):
         document = {
             "document_id": "doc-001",
@@ -253,6 +287,24 @@ class GenerationRunV014Tests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "generation_call_not_reserved"):
             complete_run(run)
         self.assertEqual(run.call_budget.call_count, 0)
+
+    def test_completion_rejects_zero_quota_plan_with_an_unreserved_card(self):
+        run = self.make_all_zero_plan_run_with_card()
+
+        with self.assertRaisesRegex(ValueError, "generation_call_not_reserved"):
+            complete_run(run)
+
+    def test_direct_constructor_rejects_completed_zero_quota_run_with_a_card(self):
+        run = self.make_all_zero_plan_run_with_card()
+
+        with self.assertRaisesRegex(ValueError, "generation_call_not_reserved"):
+            run.__class__(
+                **{
+                    **run.__dict__,
+                    "stage": GenerationStage.COMPLETED,
+                    "status": GenerationRunStatus.COMPLETED,
+                }
+            )
 
     def test_superseded_run_is_terminal_and_preserves_safe_counts(self):
         run = self.make_run()

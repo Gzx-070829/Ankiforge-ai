@@ -1318,6 +1318,17 @@ class BeginnerFlowSession:
         self.ai_draft_error_code = error_code.strip()
         self.current_step = BeginnerFlowStep.SELECT_MATERIAL
 
+    def complete_ai_candidate_generation_without_cards(self) -> None:
+        """Finish an intentional zero-card run without recording a failure."""
+
+        self._ensure_open()
+        self.ai_draft_revision += 1
+        self._clear_from_candidates("ai_generation_completed_without_cards")
+        self.ai_draft_state = BeginnerArtifactState.CLEARED
+        self.ai_generation_state = BeginnerAIGenerationState.SUCCESS
+        self.ai_draft_error_code = None
+        self.current_step = BeginnerFlowStep.SELECT_MATERIAL
+
     def mark_ai_runtime_settings_changed(self) -> None:
         """Invalidate AI output without storing any runtime setting or secret."""
 

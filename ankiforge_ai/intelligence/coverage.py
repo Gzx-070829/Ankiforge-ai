@@ -156,7 +156,8 @@ def _result_for(record, candidates, decisions, blocked, reviewed):
     kept = sum(decisions.get(item) == "keep" for item in candidates)
     discarded = sum(decisions.get(item) == "discard" for item in candidates)
     undecided = any(item not in blocked and decisions.get(item) is None for item in candidates)
-    if not generated: status = CoverageStatus.MISSING
+    if not generated and desired == 0: status = CoverageStatus.PLANNED
+    elif not generated: status = CoverageStatus.MISSING
     elif not reviewed: status = CoverageStatus.BLOCKED if blocked_count == generated else CoverageStatus.GENERATED
     elif kept >= desired and desired > 0: status = CoverageStatus.COVERED
     elif kept > 0: status = CoverageStatus.PARTIALLY_COVERED

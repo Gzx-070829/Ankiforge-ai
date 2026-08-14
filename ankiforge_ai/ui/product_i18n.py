@@ -176,6 +176,7 @@ PRODUCT_COPY = {
         "knowledge_gap_off": "知识缺口：未使用",
         "knowledge_gap_paste_disabled": "快速自评仅用于已解析的导入文档；粘贴文本会直接生成。",
         "knowledge_gap_mastered_deprioritized": "已降低 {count} 个已掌握知识点的优先级",
+        "knowledge_gap_no_cards_requested": "本次自评后无需生成卡片",
         "learning_plan_candidate_range": "候选卡 {minimum}–{maximum} 张",
         "learning_plan_call_range": "完整调用 {minimum}–{maximum} 次",
         "learning_plan_summary": (
@@ -543,6 +544,7 @@ PRODUCT_COPY = {
         "knowledge_gap_off": "Knowledge gap: Not used",
         "knowledge_gap_paste_disabled": "Quick self-assessment is available for parsed imports only; pasted text generates directly.",
         "knowledge_gap_mastered_deprioritized": "De-prioritized {count} mastered topics",
+        "knowledge_gap_no_cards_requested": "No cards requested after this self-assessment.",
         "learning_plan_candidate_range": "{minimum}–{maximum} candidate cards",
         "learning_plan_call_range": "{minimum}–{maximum} complete calls",
         "learning_plan_summary": (
