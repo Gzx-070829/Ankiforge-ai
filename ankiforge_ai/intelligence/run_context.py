@@ -10,7 +10,9 @@ from typing import Mapping
 
 from .learning_intent import LearningIntent
 from .models import IntelligenceLevel
+from ..document.limits import MAX_FILES_PER_BATCH
 from ..pipeline.generation_settings import GenerationSettings
+from .deck_style import DeckStyleProfile
 
 _GENERATION_SETTING_KEYS = frozenset({
     "card_mode", "card_count", "answer_length", "language", "learning_goal",
@@ -23,11 +25,6 @@ _DECK_STYLE_KEYS = frozenset({
 })
 _SAFE_POINT_ID = re.compile(r"^point-[a-f0-9]{16}$")
 _SAFE_STATUS = frozenset({"planned", "generated", "covered", "partially_covered", "missing", "discarded", "blocked"})
-_SAFE_FIELD_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,31}$")
-_SAFE_TAG = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,47}$")
-_MAX_SAFE_DOCUMENTS = 3
-_STYLE_LAYOUTS = frozenset({"plain", "bulleted", "html"})
-_STYLE_TEMPLATES = frozenset({"concept", "definition", "compare_contrast", "process_steps", "formula_rule", "exam", "quick_review", "code_understanding", "mistake_trap", "table_relationship"})
 
 
 def build_safe_run_settings_snapshot(*, generation_settings: Mapping[str, object], learning_intent: LearningIntent,
@@ -39,7 +36,7 @@ def build_safe_run_settings_snapshot(*, generation_settings: Mapping[str, object
     if not isinstance(learning_intent, LearningIntent): raise TypeError("learning_intent must be a LearningIntent")
     try: level = IntelligenceLevel(intelligence_level)
     except (TypeError, ValueError): raise ValueError("intelligence_level is unsupported") from None
-    if isinstance(document_count, bool) or not isinstance(document_count, int) or not 1 <= document_count <= _MAX_SAFE_DOCUMENTS: raise ValueError("document_count must be within the safe batch limit")
+    if isinstance(document_count, bool) or not isinstance(document_count, int) or not 1 <= document_count <= MAX_FILES_PER_BATCH: raise ValueError("document_count must be within the imported batch limit")
     raw_settings = {key: generation_settings[key] for key in _GENERATION_SETTING_KEYS if key in generation_settings}
     try:
         settings = GenerationSettings(**raw_settings).to_safe_dict()
@@ -56,12 +53,25 @@ def _safe_deck_style(payload):
     if payload is None: return {"enabled": False}
     if not isinstance(payload, Mapping): raise TypeError("deck_style_payload must be a mapping")
     # Provider payloads can be passed directly; a legacy aggregate wrapper is tolerated.
+    if set(payload) - ({"aggregate"} if "aggregate" in payload else _DECK_STYLE_KEYS):
+        raise ValueError("deck_style payload contains unsupported fields")
     source = payload.get("aggregate", payload)
     if not isinstance(source, Mapping): raise ValueError("deck_style aggregate must be a mapping")
-    values = {key: source[key] for key in _DECK_STYLE_KEYS if key in source}
-    if not _valid_deck_style(values):
+    if set(source) - _DECK_STYLE_KEYS:
+        raise ValueError("deck_style aggregate contains unsupported fields")
+    values = dict(source)
+    try:
+        if values.get("enabled", False):
+            profile = DeckStyleProfile(
+                selected_deck_id=1,
+                selected_deck_label="aggregate",
+                **values,
+            )
+        else:
+            profile = DeckStyleProfile(**values)
+    except (TypeError, ValueError):
         raise ValueError("deck_style payload must contain only bounded aggregates")
-    return values
+    return profile.to_provider_payload()
 
 
 def _safe_gaps(gaps):
@@ -73,32 +83,6 @@ def _safe_gaps(gaps):
             raise ValueError("gap status entries must use safe point IDs and statuses")
         safe[point_id] = status
     return dict(sorted(safe.items()))
-
-
-def _valid_deck_style(values):
-    if "enabled" in values and not isinstance(values["enabled"], bool): return False
-    if "examples_included" in values and values["examples_included"] is not False: return False
-    if "sampled_note_count" in values and (isinstance(values["sampled_note_count"], bool) or not isinstance(values["sampled_note_count"], int) or not 0 <= values["sampled_note_count"] <= 20): return False
-    for name in ("bullet_ratio", "html_ratio"):
-        if name in values and (isinstance(values[name], bool) or not isinstance(values[name], (int, float)) or not math.isfinite(values[name]) or not 0 <= values[name] <= 1): return False
-    for name in ("front_length_range", "back_length_range"):
-        if name in values and (not isinstance(values[name], (tuple, list)) or len(values[name]) != 2 or any(isinstance(item, bool) or not isinstance(item, int) or not 0 <= item <= 12_000 for item in values[name])): return False
-    if "field_names" in values and not _valid_labels(values["field_names"], _SAFE_FIELD_NAME): return False
-    if "common_tags" in values and not _valid_labels(values["common_tags"], _SAFE_TAG): return False
-    if "common_layout_patterns" in values and (not isinstance(values["common_layout_patterns"], (tuple, list)) or len(values["common_layout_patterns"]) > 8 or any(item not in _STYLE_LAYOUTS for item in values["common_layout_patterns"])): return False
-    if "preferred_template_hints" in values and (not isinstance(values["preferred_template_hints"], (tuple, list)) or len(values["preferred_template_hints"]) > 10 or any(item not in _STYLE_TEMPLATES for item in values["preferred_template_hints"])): return False
-    return True
-
-
-def _safe_style_label(value):
-    return not any(marker in value.casefold() for marker in ("api_key", "authorization", "bearer", "password", "card_id", "note_id", "note-", "card-", "source", "answer", "body"))
-
-
-def _valid_labels(values, pattern):
-    return (
-        isinstance(values, (tuple, list)) and len(values) <= 32
-        and all(isinstance(item, str) and pattern.fullmatch(item) and _safe_style_label(item) for item in values)
-    )
 
 
 def _freeze(value):

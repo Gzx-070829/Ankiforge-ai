@@ -13,7 +13,7 @@ class RunContextV016Tests(unittest.TestCase):
             generation_settings={"card_mode": "concept", "api_key": "secret", "private": "old card body"},
             learning_intent=LearningIntent(LearningGoal.DEEP_UNDERSTANDING, ContentDepth.DETAILED),
             intelligence_level=IntelligenceLevel.DEEP, document_count=2,
-            deck_style_payload={"aggregate": {"formatting": ("bullets",), "diagnostic_answer": "nope"}},
+            deck_style_payload={"enabled": False},
             gap_status_by_point_id={"point-0000000000000001": "missing"},
         )
         self.assertIsInstance(snapshot, Mapping)

@@ -15,6 +15,8 @@ from ankiforge_ai.intelligence.generation_run import ChunkGenerationSnapshot, Ch
 from ankiforge_ai.intelligence import CallPurpose, GenerationStage, reserve_run_call, start_chunk, succeed_chunk, transition_run
 from ankiforge_ai.ui.universal_document_generation_adapter import build_imported_generation_run
 from ankiforge_ai.document import BlockKind, DocumentBlock, DocumentIR, DocumentSection
+from ankiforge_ai.document.limits import MAX_FILES_PER_BATCH
+from ankiforge_ai.intelligence.deck_style import DeckStyleProfile
 
 
 POINT = "point-0000000000000001"
@@ -146,19 +148,55 @@ class Task4ReviewFixTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "coverage_candidates"):
             replace(run, chunks=chunks, coverage_candidates=records)
 
-    def test_run_context_rejects_literal_deck_prose_ids_and_unbounded_documents(self):
+    def test_run_context_rejects_raw_deck_samples_and_overlimit_documents(self):
         intent = LearningIntent()
-        for value in ("note-123", "card-456", "old card body", "diagnostic answer", "private source prose"):
-            with self.subTest(value=value), self.assertRaises(ValueError):
+        for payload in (
+            {"raw_note": {"note_id": "note-123", "front": "old card body"}},
+            {"aggregate": {"card_sample": {"card_id": "card-456", "back": "diagnostic answer"}}},
+        ):
+            with self.subTest(payload=payload), self.assertRaises(ValueError):
                 build_safe_run_settings_snapshot(
                     generation_settings={}, learning_intent=intent,
                     intelligence_level=IntelligenceLevel.STANDARD, document_count=1,
-                    deck_style_payload={"field_names": (value,)},
+                    deck_style_payload=payload,
                 )
         with self.assertRaises(ValueError):
             build_safe_run_settings_snapshot(
                 generation_settings={}, learning_intent=intent,
-                intelligence_level=IntelligenceLevel.STANDARD, document_count=4,
+                intelligence_level=IntelligenceLevel.STANDARD, document_count=MAX_FILES_PER_BATCH + 1,
+            )
+
+    def test_run_context_uses_document_batch_limit_and_established_style_profile(self):
+        intent = LearningIntent()
+        profile = DeckStyleProfile(
+            enabled=True, selected_deck_id=1, selected_deck_label="Study",
+            sampled_note_count=2, field_names=("Front Side", "Answer", "中文字段"),
+            front_length_range=(1, 40), back_length_range=(2, 80),
+            common_layout_patterns=("plain",), common_tags=("biology::cell", "中文标签"),
+            preferred_template_hints=("concept",),
+        )
+        snapshot = build_safe_run_settings_snapshot(
+            generation_settings={}, learning_intent=intent,
+            intelligence_level=IntelligenceLevel.STANDARD,
+            document_count=MAX_FILES_PER_BATCH,
+            deck_style_payload=profile.to_provider_payload(),
+        )
+        self.assertEqual(snapshot["document_count"], MAX_FILES_PER_BATCH)
+        self.assertEqual(snapshot["deck_style"]["field_names"], profile.field_names)
+        with self.assertRaises(ValueError):
+            build_safe_run_settings_snapshot(
+                generation_settings={}, learning_intent=intent,
+                intelligence_level=IntelligenceLevel.STANDARD,
+                document_count=MAX_FILES_PER_BATCH + 1,
+            )
+        with self.assertRaises(ValueError):
+            build_safe_run_settings_snapshot(
+                generation_settings={}, learning_intent=intent,
+                intelligence_level=IntelligenceLevel.STANDARD, document_count=1,
+                deck_style_payload={
+                    **profile.to_provider_payload(),
+                    "raw_note_sample": {"front": "private source prose"},
+                },
             )
 
     @staticmethod
