@@ -39,6 +39,12 @@ _COPY = {
     "docx_partial_extraction": ("info", "DOCX 只提取了基础文本。", "请检查公式、图片和复杂排版内容。", "Only basic DOCX text was extracted.", "Review formulas, images, and complex layout manually."),
     "model_empty": ("warning", "模型名称为空。", "请在 AI 设置中填写模型。", "The model name is empty.", "Enter a model in AI Settings."),
     "provider_empty": ("warning", "Provider 为空。", "请在 AI 设置中选择 Provider。", "The provider is empty.", "Choose a provider in AI Settings."),
+    "learning_goal_invalid": ("warning", "学习目标不可用。", "请选择一个学习目标。", "The learning goal is unavailable.", "Choose a learning goal."),
+    "content_depth_invalid": ("warning", "内容深度不可用。", "请选择核心、标准或详细。", "The content depth is unavailable.", "Choose Core, Standard, or Detailed."),
+    "deck_style_unavailable": ("info", "当前牌组没有可用的风格样本。", "可以关闭牌组风格并继续生成。", "No usable deck-style sample is available.", "Turn off deck style and continue generating."),
+    "deck_style_sample_failed": ("warning", "无法读取牌组风格。", "请关闭牌组风格并继续生成。", "The deck style could not be read.", "Turn off deck style and continue generating."),
+    "knowledge_gap_unavailable": ("info", "本次自评不可用。", "可以直接按原计划生成。", "Self-assessment is unavailable for this run.", "Continue with the original plan."),
+    "review_shortcut_conflict": ("info", "当前不能使用审核快捷键。", "请结束输入或对话框后再试。", "Review shortcuts are unavailable right now.", "Finish text entry or close the dialog, then try again."),
 }
 
 USER_ERROR_CODES = tuple(_COPY)

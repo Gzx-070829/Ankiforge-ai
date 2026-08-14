@@ -13,6 +13,8 @@ class HelpDialog(QDialog):
         "help_provider",
         "help_session_key",
         "help_review",
+        "help_learning_goal",
+        "help_review_shortcuts",
         "help_confirmation",
         "help_test_deck",
         "help_pdf",

@@ -9,6 +9,30 @@ from ankiforge_ai.ui.product_i18n import PRODUCT_COPY
 
 
 class SingleScreenCardMakerTests(unittest.TestCase):
+    def test_learning_intent_components_are_thin_panel_integrations(self):
+        panel = self.panel_source()
+        constructor = self.function_source(panel, "__init__")
+        generate = self.function_source(panel, "_generate_cards")
+
+        for imported_name in (
+            "LearningIntentSelector",
+            "KnowledgeGapDialog",
+            "ReadOnlyDeckStyleSampler",
+            "ReviewShortcutController",
+        ):
+            self.assertIn(imported_name, panel)
+        constructor_tree = ast.parse(constructor)
+        provider_controllers = sum(
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "GenerationTaskController"
+            for node in ast.walk(constructor_tree)
+        )
+        self.assertEqual(provider_controllers, 1)
+        self.assertIn("plan_override", panel)
+        self.assertNotIn("collection.add_note", panel)
+        self.assertNotIn("sync_collection", panel)
+
     def test_main_window_embeds_one_single_screen_card_maker(self):
         main = self.main_source()
         panel = self.panel_source()

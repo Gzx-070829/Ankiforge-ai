@@ -23,6 +23,12 @@ class UserErrorCatalogTests(unittest.TestCase):
         "docx_partial_extraction",
         "model_empty",
         "provider_empty",
+        "learning_goal_invalid",
+        "content_depth_invalid",
+        "deck_style_unavailable",
+        "deck_style_sample_failed",
+        "knowledge_gap_unavailable",
+        "review_shortcut_conflict",
     }
 
     def test_required_codes_are_complete_and_stable(self):

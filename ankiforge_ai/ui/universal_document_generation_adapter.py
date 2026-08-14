@@ -840,6 +840,8 @@ def drafts_from_generation_run(run: GenerationRun) -> tuple[BeginnerAICardDraft,
                     span_payloads,
                     card.get("point_id"),
                 ),
+                source_candidate_id=card.get("candidate_id"),
+                knowledge_point_id=card.get("point_id"),
             )
         )
     return tuple(drafts)
