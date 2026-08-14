@@ -194,6 +194,7 @@ def build_local_knowledge_plan(
             requested_mode="auto",
             point_type=candidate.point_type,
             block_kinds=candidate.chunk.block_kinds,
+            learning_intent=intent,
         )
         selected.append(
             KnowledgePointPlan(
@@ -205,7 +206,7 @@ def build_local_knowledge_plan(
                 section_id=candidate.chunk.section_id,
                 source_chunk_ids=(candidate.chunk.chunk_id,),
                 source_locations=candidate.chunk.source_locations,
-                recommended_template_id=_TEMPLATE_BY_TYPE[candidate.point_type],
+                recommended_template_id=route.template_id,
                 rationale_internal=(
                     f"goal.{intent.goal.value}.{candidate.reason_code}"
                 ),

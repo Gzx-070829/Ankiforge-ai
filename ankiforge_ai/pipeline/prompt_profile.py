@@ -14,6 +14,10 @@ from .generation_settings import (
     coerce_generation_settings,
     get_card_mode_profile,
 )
+from ..intelligence.learning_intent import learning_intent_from_settings
+from ..intelligence.intent_recommender import (
+    answer_detail_for_intent, critic_expectations_for_intent,
+)
 
 
 @dataclass(frozen=True, repr=False)
@@ -26,6 +30,10 @@ class PromptProfile:
     answer_guidance: str
     language_guidance: str
     quality_rules: tuple[str, ...]
+    learning_goal: str = "core_understanding"
+    content_depth: str = "standard"
+    answer_detail: str = "concise_core"
+    critic_expectations: tuple[str, ...] = ()
 
     def __repr__(self) -> str:
         return (
@@ -44,6 +52,10 @@ class PromptProfile:
             f"Template guidance: {self.template_guidance}\n"
             f"Answer guidance: {self.answer_guidance}\n"
             f"Language guidance: {self.language_guidance}\n"
+            f"Learning goal: {self.learning_goal}\n"
+            f"Content depth: {self.content_depth}\n"
+            f"Answer detail: {self.answer_detail}\n"
+            f"Critic expectations: {', '.join(self.critic_expectations)}\n"
             f"Quality rules:\n{rules}"
         )
 
@@ -74,6 +86,7 @@ def build_prompt_profile(
         "zh": "Write the cards in Simplified Chinese.",
         "en": "Write the cards in English.",
     }[resolved.language]
+    intent = learning_intent_from_settings(resolved)
     return PromptProfile(
         mode_id=resolved.card_mode,
         template_id=template.template_id,
@@ -98,4 +111,8 @@ def build_prompt_profile(
             "Do not leave markdown table residue or formatting artifacts.",
             "Do not output prompt text, template instructions, or explanations.",
         ),
+        learning_goal=intent.goal.value,
+        content_depth=intent.depth.value,
+        answer_detail=answer_detail_for_intent(intent),
+        critic_expectations=critic_expectations_for_intent(intent),
     )

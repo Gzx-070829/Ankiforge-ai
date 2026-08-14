@@ -41,7 +41,7 @@ class TemplateRouterV014Tests(unittest.TestCase):
         route = route_template(analysis, requested_mode="auto")
 
         self.assertEqual(route.mode_id, "code_understanding")
-        self.assertEqual(route.template_id, "concept")
+        self.assertEqual(route.template_id, "code_understanding")
         self.assertEqual(route.reason_code, "auto.code")
         self.assertGreaterEqual(route.confidence, 0.8)
         self.assertEqual(

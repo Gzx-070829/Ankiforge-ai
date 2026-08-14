@@ -15,6 +15,7 @@ from ..pipeline.generation_settings import GenerationSettings
 
 from .call_budget import CallPurpose
 from .generation_run import GenerationRun, reserve_run_call
+from .learning_intent import LearningGoal, LearningIntent
 
 _SAFE_REASON = re.compile(r"^[a-z][a-z0-9_]{0,119}$")
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
@@ -134,6 +135,7 @@ def decide_card(
     model_decision: object = None,
     repair_attempted: bool = False,
     settings: Optional[GenerationSettings] = None,
+    learning_intent: LearningIntent | None = None,
 ) -> CriticDecision:
     """Resolve a decision while keeping deterministic local blocks authoritative."""
 
@@ -143,6 +145,8 @@ def decide_card(
         raise ValueError("source_text exceeds the critic limit")
     if not isinstance(repair_attempted, bool):
         raise TypeError("repair_attempted must be a boolean")
+    if learning_intent is not None and not isinstance(learning_intent, LearningIntent):
+        raise TypeError("learning_intent must be a LearningIntent or None")
     front = _card_value(card, "front")
     back = _card_value(card, "back")
     _validate_card_text(front, "front")
@@ -160,6 +164,9 @@ def decide_card(
     )
     if back and source_text and not _is_locally_grounded(back, source_text):
         local_reason_codes = (*local_reason_codes, "source_not_grounded")
+    local_reason_codes = (*local_reason_codes, *_intent_reason_codes(
+        front, back, learning_intent
+    ))
     local_reason_codes = tuple(dict.fromkeys(local_reason_codes))
     if local_reason_codes:
         if repair_attempted:
@@ -176,6 +183,26 @@ def decide_card(
     return _parse_model_decision(model_decision, repair_attempted=repair_attempted)
 
 
+def _intent_reason_codes(
+    front: str,
+    back: str,
+    intent: LearningIntent | None,
+) -> tuple[str, ...]:
+    """Small categorical checks only; source grounding remains authoritative."""
+    if intent is None:
+        return ()
+    if intent.goal is LearningGoal.EXAM_REVIEW and not any(
+        marker in front for marker in ("?", "？")
+    ):
+        return ("exam_question_shape_missing",)
+    if intent.goal is LearningGoal.DEEP_UNDERSTANDING and not any(
+        marker in (front + " " + back).casefold()
+        for marker in ("why", "how", "cause", "mechanism", "because", "原因", "机制", "如何")
+    ):
+        return ("deep_mechanism_shape_missing",)
+    return ()
+
+
 def repair_and_revalidate(
     *,
     run: GenerationRun,
@@ -184,6 +211,7 @@ def repair_and_revalidate(
     source_text: str,
     repair_callback,
     settings: Optional[GenerationSettings] = None,
+    learning_intent: LearningIntent | None = None,
 ) -> RepairResult:
     """Make exactly one injected repair call, then run local validation again."""
 
@@ -223,6 +251,7 @@ def repair_and_revalidate(
             model_decision=CriticDecision(CriticAction.PASS),
             repair_attempted=True,
             settings=settings,
+            learning_intent=learning_intent,
         )
         return RepairResult(
             run=billed_run,

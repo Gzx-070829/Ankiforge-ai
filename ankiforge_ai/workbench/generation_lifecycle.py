@@ -701,6 +701,7 @@ def _apply_critic_decisions(
                         source_text=source_text,
                         model_decision=per_candidate.get(candidate_id),
                         settings=_generation_settings_for_card(run, card),
+                        learning_intent=_learning_intent_for_run(run),
                     )
                 except (TypeError, ValueError):
                     decision = CriticDecision(
@@ -744,6 +745,7 @@ def _apply_review_and_repairs(
                         source_text=source_text,
                         model_decision=per_candidate.get(candidate_id),
                         settings=_generation_settings_for_card(run, card),
+                        learning_intent=_learning_intent_for_run(run),
                     )
                 except (TypeError, ValueError):
                     decision = CriticDecision(
@@ -789,6 +791,7 @@ def _apply_review_and_repairs(
                 source_text=source_text,
                 repair_callback=repair_callback,
                 settings=generation_settings,
+                learning_intent=_learning_intent_for_run(current),
             )
         except Exception:
             continue
@@ -893,6 +896,7 @@ def _append_supplement_cards(
                     source_text=source_text,
                     model_decision=CriticDecision(CriticAction.PASS),
                     settings=_generation_settings_for_card(run, card),
+                    learning_intent=_learning_intent_for_run(run),
                 )
             except (TypeError, ValueError):
                 continue
@@ -1116,6 +1120,11 @@ def _assess_run_coverage(run: GenerationRun) -> CoverageReport:
         run.cards,
         section_ids=section_ids,
     )
+
+
+def _learning_intent_for_run(run: GenerationRun):
+    plan = run.plan
+    return plan.learning_intent if isinstance(plan, KnowledgePlan) else None
 
 
 def _card_value(card: object, name: str):

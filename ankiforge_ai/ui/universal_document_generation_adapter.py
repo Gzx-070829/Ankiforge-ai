@@ -18,6 +18,7 @@ from ..intelligence import (
     KnowledgePointPriority,
     LearningIntent,
     create_generation_run,
+    build_safe_run_settings_snapshot,
     learning_intent_from_settings,
 )
 from ..intelligence.planning import (
@@ -183,6 +184,7 @@ class BoundedProviderGenerationAdapter:
             user_prompt=json.dumps(
                 {
                     "generation_settings": self.generation_settings.to_safe_dict(),
+                    "learning_intent": plan.learning_intent.to_safe_dict(),
                     "schema": {
                         "cards": [
                             {
@@ -242,6 +244,7 @@ class BoundedProviderGenerationAdapter:
                         "generation_settings": (
                             self.generation_settings.to_safe_dict()
                         ),
+                        "learning_intent": plan.learning_intent.to_safe_dict(),
                         "schema": {"point_ids": ["point-id"]},
                         "points": [
                             {
@@ -316,6 +319,7 @@ class BoundedProviderGenerationAdapter:
                         "generation_settings": (
                             self.generation_settings.to_safe_dict()
                         ),
+                        "learning_intent": plan.learning_intent.to_safe_dict(),
                         "schema": {
                             "decisions": [
                                 {
@@ -376,6 +380,9 @@ class BoundedProviderGenerationAdapter:
             user_prompt=json.dumps(
                 {
                     "generation_settings": self.generation_settings.to_safe_dict(),
+                    "learning_intent": learning_intent_from_settings(
+                        self.generation_settings
+                    ).to_safe_dict(),
                     "schema": {
                         "candidate_id": "card-id",
                         "point_id": "point-id",
@@ -441,6 +448,7 @@ class BoundedProviderGenerationAdapter:
             user_prompt=json.dumps(
                 {
                     "generation_settings": self.generation_settings.to_safe_dict(),
+                    "learning_intent": plan.learning_intent.to_safe_dict(),
                     "schema": {
                         "cards": [
                             {
@@ -545,6 +553,8 @@ def build_imported_generation_run(
     generation_settings: GenerationSettings,
     level: IntelligenceLevel | str,
     request_id: int,
+    learning_intent: LearningIntent | None = None,
+    plan_override: KnowledgePlan | None = None,
 ) -> GenerationRun:
     if not isinstance(generation_settings, GenerationSettings):
         raise TypeError("generation_settings must be GenerationSettings")
@@ -553,9 +563,17 @@ def build_imported_generation_run(
     except (TypeError, ValueError):
         raise ValueError("level must be fast, standard, or deep") from None
     selected = _validated_import_results(results)
-    plan = build_imported_knowledge_plan(
-        selected,
-        learning_intent=learning_intent_from_settings(generation_settings),
+    resolved_intent = (
+        learning_intent_from_settings(generation_settings)
+        if learning_intent is None else learning_intent
+    )
+    if not isinstance(resolved_intent, LearningIntent):
+        raise TypeError("learning_intent must be a LearningIntent")
+    plan = (
+        build_imported_knowledge_plan(selected, learning_intent=resolved_intent)
+        if plan_override is None else _validated_plan_override(
+            plan_override, selected, learning_intent=resolved_intent
+        )
     )
     chunks = tuple(chunk for result in selected for chunk in result.chunks)
     digest = _batch_digest(selected, chunks)
@@ -580,15 +598,37 @@ def build_imported_generation_run(
                 for point_id, span in source_span_by_point_id.items()
             },
         },
-        settings_snapshot={
-            **generation_settings.to_safe_dict(),
-            "intelligence_level": normalized_level.value,
-            "document_count": len(selected),
-        },
+        settings_snapshot=build_safe_run_settings_snapshot(
+            generation_settings=generation_settings.to_safe_dict(),
+            learning_intent=resolved_intent,
+            intelligence_level=normalized_level,
+            document_count=len(selected),
+        ),
         level=normalized_level,
         chunk_ids=plan.chunk_ids,
     )
     return replace(run, plan=plan)
+
+
+def _validated_plan_override(
+    plan: KnowledgePlan,
+    selected,
+    *,
+    learning_intent: LearningIntent,
+) -> KnowledgePlan:
+    if not isinstance(plan, KnowledgePlan):
+        raise TypeError("plan_override must be a KnowledgePlan")
+    chunks = tuple(chunk for result in selected for chunk in result.chunks)
+    digest = _batch_digest(selected, chunks)
+    document_id = f"batch-{digest[:16]}"
+    if (
+        plan.document_id != document_id
+        or plan.learning_intent != learning_intent
+        or plan.chunk_ids != tuple(chunk.chunk_id for chunk in chunks)
+        or not plan.points
+    ):
+        raise ValueError("plan_override does not match the selected batch")
+    return plan
 
 
 def build_imported_knowledge_plan(

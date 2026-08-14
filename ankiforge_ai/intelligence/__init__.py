@@ -9,7 +9,11 @@ from .call_budget import (
     CallReservation,
 )
 from .chunking import DocumentChunk, chunk_document
-from .coverage import CoverageReport, assess_generation_coverage
+from .coverage import (
+    CoverageReport, PointCoverageResult, PriorityCoverageSummary,
+    assess_generation_coverage,
+)
+from .run_context import build_safe_run_settings_snapshot
 from .critic import (
     CriticAction,
     CriticDecision,
@@ -100,6 +104,8 @@ __all__ = [
     "ChunkGenerationSnapshot",
     "ChunkGenerationState",
     "CoverageReport",
+    "PointCoverageResult",
+    "PriorityCoverageSummary",
     "CoverageStatus",
     "CriticAction",
     "CriticDecision",
@@ -138,6 +144,7 @@ __all__ = [
     "assess_plan_coverage",
     "build_knowledge_plan_id",
     "build_deck_style_query",
+    "build_safe_run_settings_snapshot",
     "build_local_knowledge_plan",
     "knowledge_point_plan_from_legacy",
     "canonicalize_card_text",

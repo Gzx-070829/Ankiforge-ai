@@ -26,7 +26,9 @@ from aqt.qt import (
     QWidget,
 )
 
-from ..intelligence import GenerationStage, IntelligenceLevel
+from ..intelligence import (
+    GenerationStage, IntelligenceLevel, learning_intent_from_settings,
+)
 from ..pipeline.ai_generation_limits import MAX_AI_MATERIAL_CHARS
 from ..pipeline.generation_settings import (
     GenerationSettings,
@@ -1831,6 +1833,7 @@ class CardMakerPanel(QWidget):
                     generation_settings=generation_settings,
                     level=self._current_intelligence_level(),
                     request_id=self._next_intelligence_request_id + 1,
+                    learning_intent=learning_intent_from_settings(generation_settings),
                 )
             except (TypeError, ValueError):
                 self._set_generation_message("document_batch_too_complex")
@@ -1874,6 +1877,7 @@ class CardMakerPanel(QWidget):
                 generation_settings=generation_settings,
                 level=self._current_intelligence_level(),
                 request_id=self._next_intelligence_request_id + 1,
+                learning_intent=learning_intent_from_settings(generation_settings),
             )
         except (TypeError, ValueError):
             self._set_generation_message("document_batch_too_complex")
