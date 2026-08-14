@@ -1,5 +1,6 @@
 import json
 import unittest
+from unittest.mock import patch
 
 from ankiforge_ai.intelligence import (
     CallPurpose,
@@ -9,6 +10,8 @@ from ankiforge_ai.intelligence import (
     LearningIntent,
     build_safe_run_settings_snapshot,
     reserve_run_call,
+    start_chunk,
+    succeed_chunk,
     transition_run,
 )
 from ankiforge_ai.pipeline.generation_settings import GenerationSettings
@@ -180,30 +183,45 @@ class DeckStylePromptTests(unittest.TestCase):
             UniversalDocumentUIContractTests,
         )
 
-        run = build_imported_generation_run(
-            (UniversalDocumentUIContractTests.make_worker_result(),),
-            generation_settings=GenerationSettings(),
-            level=IntelligenceLevel.STANDARD,
-            request_id=3,
-        )
-        run = transition_run(run, GenerationStage.PLANNING)
-        run = transition_run(run, GenerationStage.GENERATING)
-        run = reserve_run_call(run, CallPurpose.GENERATE)
+        worker = UniversalDocumentUIContractTests.make_worker_result()
+        runs = [
+            build_imported_generation_run(
+                (worker,),
+                generation_settings=GenerationSettings(),
+                level=IntelligenceLevel.STANDARD,
+                request_id=3,
+                deck_style_profile=style_profile(density),
+            )
+            for density in ("concise", "detailed")
+        ]
+        runs = [
+            reserve_run_call(
+                transition_run(
+                    transition_run(run, GenerationStage.PLANNING),
+                    GenerationStage.GENERATING,
+                ),
+                CallPurpose.GENERATE,
+            )
+            for run in runs
+        ]
         captured = []
 
-        class CapturingClient:
-            def complete_json(self, **kwargs):
-                captured.append(json.loads(kwargs["user_prompt"]))
-                return {"cards": []}
+        def capture(**kwargs):
+            captured.append(json.loads(kwargs["user_prompt"]))
+            return {"cards": []}
 
-        for density in ("concise", "detailed"):
+        for density, run in zip(("concise", "detailed"), runs):
             adapter = BoundedProviderGenerationAdapter(
                 runtime_settings=self.runtime,
                 generation_settings=GenerationSettings(),
-                provider_client_factory=CapturingClient,
                 deck_style_profile=style_profile(density),
             )
-            adapter.generate_batch(run, adapter.generation_batches(run)[0])
+            with patch.object(
+                BoundedProviderGenerationAdapter,
+                "_complete",
+                new=lambda _adapter, **kwargs: capture(**kwargs),
+            ):
+                adapter.generate_batch(run, adapter.generation_batches(run)[0])
 
         concise, detailed = captured
         self.assertEqual(
@@ -223,6 +241,179 @@ class DeckStylePromptTests(unittest.TestCase):
         concise_without_style.pop("deck_style")
         detailed_without_style.pop("deck_style")
         self.assertEqual(concise_without_style, detailed_without_style)
+
+    def test_planner_and_critic_ignore_style_while_generate_and_repair_use_it(self):
+        from tests.test_universal_document_ui_contract import (
+            UniversalDocumentUIContractTests,
+        )
+
+        worker = UniversalDocumentUIContractTests.make_worker_result()
+        neutral_profile = DeckStyleProfile()
+        styled_profile = style_profile("concise")
+        base_runs = [
+            build_imported_generation_run(
+                (worker,),
+                generation_settings=GenerationSettings(),
+                level=IntelligenceLevel.DEEP,
+                request_id=9,
+                deck_style_profile=profile,
+            )
+            for profile in (neutral_profile, styled_profile)
+        ]
+        adapters = [
+            BoundedProviderGenerationAdapter(
+                runtime_settings=self.runtime,
+                generation_settings=GenerationSettings(),
+                deck_style_profile=profile,
+            )
+            for profile in (neutral_profile, styled_profile)
+        ]
+        captured = {purpose: [] for purpose in ("planner", "generate", "critic", "repair")}
+
+        def capture(**kwargs):
+            purpose = kwargs["purpose"]
+            request = json.loads(kwargs["user_prompt"])
+            captured[purpose].append(request)
+            if purpose == "planner":
+                return {"point_ids": [point["point_id"] for point in request["points"]]}
+            if purpose == "generate":
+                return {"cards": []}
+            if purpose == "critic":
+                return {"decisions": []}
+            card = request["card"]
+            return {
+                "candidate_id": card["candidate_id"],
+                "point_id": card["point_id"],
+                "section_id": card["section_id"],
+                "front": "What is grounded evidence?",
+                "back": "grounded evidence",
+                "source_excerpt": "grounded evidence",
+            }
+
+        for run, adapter in zip(base_runs, adapters):
+            planning = reserve_run_call(
+                transition_run(run, GenerationStage.PLANNING),
+                CallPurpose.PLANNER,
+            )
+            generating = reserve_run_call(
+                transition_run(planning, GenerationStage.GENERATING),
+                CallPurpose.GENERATE,
+            )
+            reviewing = self._reviewing_run(run)
+            point = run.plan.points[0]
+            card = {
+                "candidate_id": "card-style-fix",
+                "point_id": point.point_id,
+                "section_id": point.section_id,
+                "recommended_template": point.recommended_template,
+                "front": "Broken",
+                "back": "Broken",
+            }
+            with patch.object(
+                BoundedProviderGenerationAdapter,
+                "_complete",
+                new=lambda _adapter, **kwargs: capture(**kwargs),
+            ):
+                adapter.planner_callback(planning)
+                adapter.generate_batch(
+                    generating,
+                    adapter.generation_batches(generating)[0],
+                )
+                adapter.critic_callback(reviewing)
+                adapter.repair_callback(card, "grounded evidence")
+
+        self.assertEqual(captured["planner"][0], captured["planner"][1])
+        self.assertNotIn("deck_style", captured["planner"][0])
+        self.assertEqual(captured["critic"][0], captured["critic"][1])
+        self.assertNotIn("deck_style", captured["critic"][0])
+        for purpose in ("generate", "repair"):
+            neutral, styled = captured[purpose]
+            self.assertNotEqual(neutral["deck_style"], styled["deck_style"])
+            neutral_without_style = dict(neutral)
+            styled_without_style = dict(styled)
+            neutral_without_style.pop("deck_style")
+            styled_without_style.pop("deck_style")
+            self.assertEqual(neutral_without_style, styled_without_style)
+
+    def test_adapter_rejects_run_profile_mismatch_before_any_stage_or_retry_call(self):
+        from tests.test_universal_document_ui_contract import (
+            UniversalDocumentUIContractTests,
+        )
+
+        worker = UniversalDocumentUIContractTests.make_worker_result()
+        neutral_run = build_imported_generation_run(
+            (worker,),
+            generation_settings=GenerationSettings(),
+            level=IntelligenceLevel.STANDARD,
+            request_id=10,
+        )
+        styled_run = build_imported_generation_run(
+            (worker,),
+            generation_settings=GenerationSettings(),
+            level=IntelligenceLevel.STANDARD,
+            request_id=11,
+            deck_style_profile=style_profile("concise"),
+        )
+        cases = (
+            (neutral_run, style_profile("concise")),
+            (styled_run, DeckStyleProfile()),
+        )
+        for base_run, adapter_profile in cases:
+            with self.subTest(adapter_enabled=adapter_profile.enabled):
+                generating = reserve_run_call(
+                    transition_run(
+                        transition_run(base_run, GenerationStage.PLANNING),
+                        GenerationStage.GENERATING,
+                    ),
+                    CallPurpose.GENERATE,
+                )
+                adapter = BoundedProviderGenerationAdapter(
+                    runtime_settings=self.runtime,
+                    generation_settings=GenerationSettings(),
+                    deck_style_profile=adapter_profile,
+                )
+                provider_stages = []
+
+                def forbidden(_adapter, **kwargs):
+                    provider_stages.append(kwargs["purpose"])
+                    raise AssertionError("Provider stage must not run")
+
+                with patch.object(
+                    BoundedProviderGenerationAdapter,
+                    "_complete",
+                    new=forbidden,
+                ):
+                    with self.assertRaisesRegex(ValueError, "deck_style_profile_mismatch"):
+                        adapter.generate_batch(
+                            generating,
+                            adapter.generation_batches(generating)[0],
+                        )
+                    with self.assertRaisesRegex(ValueError, "deck_style_profile_mismatch"):
+                        adapter(generating, generating.chunks[0].chunk_id)
+                    self.assertEqual(provider_stages, [])
+
+    @staticmethod
+    def _reviewing_run(run):
+        current = transition_run(run, GenerationStage.PLANNING)
+        current = transition_run(current, GenerationStage.GENERATING)
+        current = reserve_run_call(current, CallPurpose.GENERATE)
+        point = run.plan.points[0]
+        for chunk in current.chunks:
+            current = start_chunk(current, chunk.chunk_id)
+            cards = ()
+            if chunk.chunk_id in point.source_chunk_ids:
+                evidence = current.document_snapshot["chunk_text_by_id"][chunk.chunk_id]
+                cards = ({
+                    "candidate_id": "card-style-fix",
+                    "point_id": point.point_id,
+                    "section_id": point.section_id,
+                    "front": "What is grounded evidence?",
+                    "back": evidence[:120],
+                    "source_excerpt": evidence[:80],
+                },)
+            current = succeed_chunk(current, chunk.chunk_id, cards)
+        current = transition_run(current, GenerationStage.REVIEWING)
+        return reserve_run_call(current, CallPurpose.CRITIC)
 
     def test_safe_snapshot_accepts_only_the_exact_labeled_aggregate_wrapper(self):
         profile = style_profile("concise")
@@ -248,6 +439,16 @@ class DeckStylePromptTests(unittest.TestCase):
                 document_count=1,
                 deck_style_payload={
                     "role": "source_evidence",
+                    "aggregate": profile.to_provider_payload(),
+                },
+            )
+        with self.assertRaises(ValueError):
+            build_safe_run_settings_snapshot(
+                generation_settings=GenerationSettings().to_safe_dict(),
+                learning_intent=LearningIntent(),
+                intelligence_level=IntelligenceLevel.STANDARD,
+                document_count=1,
+                deck_style_payload={
                     "aggregate": profile.to_provider_payload(),
                 },
             )

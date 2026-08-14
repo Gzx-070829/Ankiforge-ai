@@ -182,7 +182,10 @@ class Task4ReviewFixTests(unittest.TestCase):
             deck_style_payload=profile.to_provider_payload(),
         )
         self.assertEqual(snapshot["document_count"], MAX_FILES_PER_BATCH)
-        self.assertEqual(snapshot["deck_style"]["field_names"], profile.field_names)
+        self.assertEqual(profile.field_names, ("Front Side", "Answer", "中文字段"))
+        self.assertNotIn("field_names", snapshot["deck_style"])
+        self.assertNotIn("common_tags", snapshot["deck_style"])
+        self.assertNotIn("preferred_template_hints", snapshot["deck_style"])
         with self.assertRaises(ValueError):
             build_safe_run_settings_snapshot(
                 generation_settings={}, learning_intent=intent,

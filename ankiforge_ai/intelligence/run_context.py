@@ -20,9 +20,9 @@ _GENERATION_SETTING_KEYS = frozenset({
     "content_depth", "preferred_card_min", "preferred_card_max", "card_hard_max",
 })
 _DECK_STYLE_KEYS = frozenset({
-    "enabled", "sampled_note_count", "field_names", "front_length_range",
+    "enabled", "sampled_note_count", "front_length_range",
     "back_length_range", "bullet_ratio", "html_ratio", "common_layout_patterns",
-    "common_tags", "preferred_template_hints", "examples_included",
+    "examples_included",
     "median_front_length", "median_back_length", "question_style_patterns",
     "answer_density_band", "language_tendency_band",
 })
@@ -57,12 +57,9 @@ def _safe_deck_style(payload):
     if not isinstance(payload, Mapping): raise TypeError("deck_style_payload must be a mapping")
     # Provider payloads can be passed directly; aggregate wrappers are exact.
     if "aggregate" in payload:
-        if set(payload) not in ({"aggregate"}, {"role", "aggregate"}):
+        if set(payload) != {"role", "aggregate"}:
             raise ValueError("deck_style payload contains unsupported fields")
-        if (
-            "role" in payload
-            and payload["role"] != DECK_STYLE_PREFERENCE_ROLE
-        ):
+        if payload["role"] != DECK_STYLE_PREFERENCE_ROLE:
             raise ValueError("deck_style role is unsupported")
     elif set(payload) - _DECK_STYLE_KEYS:
         raise ValueError("deck_style payload contains unsupported fields")

@@ -81,8 +81,7 @@ class DeckStyleQuery:
     def __repr__(self) -> str:
         return (
             "DeckStyleQuery("
-            f"enabled={self.enabled}, selected_deck_id={self.selected_deck_id!r}, "
-            f"selected_deck_label={self.selected_deck_label!r}, "
+            f"enabled={self.enabled}, deck_selected={self.selected_deck_id is not None}, "
             f"max_notes={self.max_notes}, aggregate_only=True)"
         )
 
@@ -245,7 +244,6 @@ class DeckStyleProfile:
         return {
             "enabled": True,
             "sampled_note_count": self.sampled_note_count,
-            "field_names": self.field_names,
             "front_length_range": self.front_length_range,
             "back_length_range": self.back_length_range,
             "median_front_length": self.median_front_length,
@@ -253,8 +251,6 @@ class DeckStyleProfile:
             "bullet_ratio": self.bullet_ratio,
             "html_ratio": self.html_ratio,
             "common_layout_patterns": self.common_layout_patterns,
-            "common_tags": self.common_tags,
-            "preferred_template_hints": self.preferred_template_hints,
             "question_style_patterns": self.question_style_patterns,
             "answer_density_band": self.answer_density_band,
             "language_tendency_band": self.language_tendency_band,
@@ -264,8 +260,7 @@ class DeckStyleProfile:
     def __repr__(self) -> str:
         return (
             "DeckStyleProfile("
-            f"enabled={self.enabled}, selected_deck_id={self.selected_deck_id!r}, "
-            f"selected_deck_label={self.selected_deck_label!r}, "
+            f"enabled={self.enabled}, deck_selected={self.selected_deck_id is not None}, "
             f"sampled_notes={self.sampled_note_count}, "
             f"fields={len(self.field_names)}, layouts={len(self.common_layout_patterns)}, "
             f"tags={len(self.common_tags)}, hints={len(self.preferred_template_hints)}, "

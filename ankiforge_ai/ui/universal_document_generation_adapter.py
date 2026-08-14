@@ -168,6 +168,7 @@ class BoundedProviderGenerationAdapter:
         run: GenerationRun,
         chunk_ids,
     ) -> dict[str, tuple[dict[str, str], ...]]:
+        self._require_deck_style_match(run)
         selected_ids = _validate_selected_chunks(run, chunk_ids)
         _require_reserved(run, CallPurpose.GENERATE)
         plan = _require_plan(run)
@@ -235,6 +236,7 @@ class BoundedProviderGenerationAdapter:
     def planner_callback(self, run: GenerationRun) -> KnowledgePlan:
         """Make the optional planner call and safely fall back to local order."""
 
+        self._require_deck_style_match(run)
         _require_reserved(run, CallPurpose.PLANNER)
         plan = _require_plan(run)
         try:
@@ -250,7 +252,6 @@ class BoundedProviderGenerationAdapter:
                         "generation_settings": (
                             self.generation_settings.to_safe_dict()
                         ),
-                        "deck_style": self._deck_style_preference(),
                         "learning_intent": plan.learning_intent.to_safe_dict(),
                         "schema": {"point_ids": ["point-id"]},
                         "points": [
@@ -306,6 +307,7 @@ class BoundedProviderGenerationAdapter:
     def critic_callback(self, run: GenerationRun) -> dict[str, dict]:
         """Return bounded model decisions; local rules remain authoritative."""
 
+        self._require_deck_style_match(run)
         _require_reserved(run, CallPurpose.CRITIC)
         if not run.cards:
             return {}
@@ -326,7 +328,6 @@ class BoundedProviderGenerationAdapter:
                         "generation_settings": (
                             self.generation_settings.to_safe_dict()
                         ),
-                        "deck_style": self._deck_style_preference(),
                         "learning_intent": plan.learning_intent.to_safe_dict(),
                         "schema": {
                             "decisions": [
@@ -419,6 +420,7 @@ class BoundedProviderGenerationAdapter:
     ) -> dict[str, tuple[dict[str, str], ...]]:
         """Make the single controller-reserved Deep coverage supplement call."""
 
+        self._require_deck_style_match(run)
         _require_reserved(run, CallPurpose.SUPPLEMENT)
         plan = _require_plan(run)
         selected = tuple(point_ids)
@@ -554,6 +556,25 @@ class BoundedProviderGenerationAdapter:
             "role": DECK_STYLE_PREFERENCE_ROLE,
             "aggregate": self.deck_style_profile.to_provider_payload(),
         }
+
+    def _require_deck_style_match(self, run: GenerationRun) -> None:
+        _require_run(run)
+        snapshot_style = run.settings_snapshot.get(
+            "deck_style",
+            {"enabled": False},
+        )
+        if not isinstance(snapshot_style, Mapping):
+            raise ValueError("deck_style_profile_mismatch")
+        role = snapshot_style.get("role")
+        if role not in (None, DECK_STYLE_PREFERENCE_ROLE):
+            raise ValueError("deck_style_profile_mismatch")
+        aggregate = {
+            key: value
+            for key, value in snapshot_style.items()
+            if key != "role"
+        }
+        if aggregate != self.deck_style_profile.to_provider_payload():
+            raise ValueError("deck_style_profile_mismatch")
 
     def __repr__(self) -> str:
         return (
