@@ -124,7 +124,10 @@ from .read_only_anki_targets import (
     BeginnerAnkiReadState,
     build_beginner_field_mapping_preview,
 )
-from .knowledge_gap_dialog import KnowledgeGapDialog
+from .knowledge_gap_dialog import (
+    KnowledgeGapDialog,
+    KnowledgeGapResultHolder,
+)
 from .learning_intent_presenter import present_learning_plan
 from .learning_intent_selector import LearningIntentSelector
 from .read_only_deck_style import ReadOnlyDeckStyleSampler
@@ -2218,17 +2221,20 @@ class CardMakerPanel(QWidget):
                 )
                 if not 3 <= len(questions) <= 5:
                     raise ValueError("knowledge_gap_unavailable")
+                gap_result_holder = KnowledgeGapResultHolder()
                 dialog = KnowledgeGapDialog(
                     questions,
                     language=self.language,
                     parent=self,
+                    outcome_holder=gap_result_holder,
                 )
                 dialog.exec()
-                assessment = dialog.assessment()
+                gap_outcome = gap_result_holder.outcome
+                assessment = gap_outcome.assessment
                 adjustment = apply_knowledge_gap_assessment(
                     original_plan,
                     assessment,
-                    include_mastered=dialog.include_mastered(),
+                    include_mastered=gap_outcome.include_mastered,
                 )
                 adjusted_plan = adjustment.adjusted_plan
                 self._knowledge_gap_assessment = assessment

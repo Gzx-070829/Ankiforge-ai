@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
@@ -174,20 +175,30 @@ class BoundedProviderGenerationAdapter:
         selected_ids = _validate_selected_chunks(run, chunk_ids)
         _require_reserved(run, CallPurpose.GENERATE)
         plan = _require_plan(run)
-        points = tuple(
+        candidate_points = tuple(
             point
             for point in plan.points
-            if set(point.source_chunk_ids) & set(selected_ids)
+            if point.source_chunk_ids[0] in selected_ids
         )
-        if not points:
-            raise ValueError("selected chunks have no knowledge points")
-        max_cards = self._cards_for_batch(run, selected_ids)
+        point_quotas = self._remaining_point_quotas(
+            run,
+            candidate_points,
+        )
+        if not point_quotas:
+            return {chunk_id: () for chunk_id in selected_ids}
+        points = tuple(
+            point
+            for point in candidate_points
+            if point.point_id in point_quotas
+        )
+        max_cards = sum(point_quotas.values())
         payload = self._complete(
             purpose="generate",
             system_prompt=(
                 "Create source-grounded Anki cards. Return JSON only. "
                 + _SETTINGS_INSTRUCTION
-                + "Use only the supplied point IDs and evidence."
+                + "Use only the supplied point IDs and evidence. Never exceed "
+                "desired_card_count for any point."
             ),
             user_prompt=json.dumps(
                 {
@@ -209,6 +220,10 @@ class BoundedProviderGenerationAdapter:
                         {
                             "point_id": point.point_id,
                             "title": point.title[:160],
+                            "priority": point.priority.value,
+                            "desired_card_count": point_quotas[
+                                point.point_id
+                            ],
                             "recommended_template": point.recommended_template,
                             "card_template": _effective_card_template(
                                 self.generation_settings,
@@ -232,6 +247,7 @@ class BoundedProviderGenerationAdapter:
             payload,
             selected_chunk_ids=selected_ids,
             allowed_point_ids={point.point_id for point in points},
+            point_card_limits=point_quotas,
             max_cards=max_cards,
         )
 
@@ -425,11 +441,12 @@ class BoundedProviderGenerationAdapter:
         _require_reserved(run, CallPurpose.SUPPLEMENT)
         plan = _require_plan(run)
         selected = tuple(point_ids)
-        points = tuple(
+        candidate_points = tuple(
             point for point in plan.points if point.point_id in selected
         )[:10]
         if (
-            not points
+            not candidate_points
+            or len(candidate_points) != len(selected)
             or len(set(selected)) != len(selected)
         ):
             raise ValueError("supplement points are invalid")
@@ -439,7 +456,19 @@ class BoundedProviderGenerationAdapter:
         )
         if remaining_card_slots < 1:
             raise ValueError("generation card limit reached")
-        max_cards = min(len(points), 10, remaining_card_slots)
+        point_quotas = self._remaining_point_quotas(
+            run,
+            candidate_points,
+            per_call_limit=min(10, remaining_card_slots),
+        )
+        if not point_quotas:
+            raise ValueError("supplement points have no remaining quota")
+        points = tuple(
+            point
+            for point in candidate_points
+            if point.point_id in point_quotas
+        )
+        max_cards = sum(point_quotas.values())
         selected_chunks = tuple(
             dict.fromkeys(
                 chunk_id
@@ -455,7 +484,8 @@ class BoundedProviderGenerationAdapter:
             system_prompt=(
                 "Create only missing source-grounded Anki cards. "
                 + _SETTINGS_INSTRUCTION
-                + "Return JSON only."
+                + "Return JSON only. Never exceed desired_card_count for any "
+                "point."
             ),
             user_prompt=json.dumps(
                 {
@@ -477,6 +507,10 @@ class BoundedProviderGenerationAdapter:
                         {
                             "point_id": point.point_id,
                             "title": point.title[:160],
+                            "priority": point.priority.value,
+                            "desired_card_count": point_quotas[
+                                point.point_id
+                            ],
                             "recommended_template": point.recommended_template,
                             "card_template": _effective_card_template(
                                 self.generation_settings,
@@ -499,7 +533,8 @@ class BoundedProviderGenerationAdapter:
             run,
             payload,
             selected_chunk_ids=selected_chunks,
-            allowed_point_ids=set(selected),
+            allowed_point_ids=set(point_quotas),
+            point_card_limits=point_quotas,
             max_cards=max_cards,
         )
 
@@ -517,26 +552,37 @@ class BoundedProviderGenerationAdapter:
         result = self.generate_batch(run, (chunk_id,))
         return result.get(chunk_id, ())
 
-    def _cards_for_batch(
+    def _remaining_point_quotas(
         self,
         run: GenerationRun,
-        selected_ids: tuple[str, ...],
-    ) -> int:
-        batches = self.generation_batches(run)
-        total = card_limit_for_settings(self.generation_settings)
-        remaining = total - len(run.cards)
-        if remaining < 1:
-            raise ValueError("card limit reached")
-        if selected_ids not in batches:
-            quota = max(
-                1,
-                min(total, (total + len(run.chunks) - 1) // len(run.chunks)),
+        points,
+        *,
+        per_call_limit: int = 10,
+    ) -> dict[str, int]:
+        plan = _require_plan(run)
+        total_limit = min(
+            card_limit_for_settings(self.generation_settings),
+            plan.learning_intent.card_count.hard_max,
+        )
+        allocated = _allocated_point_card_quotas(plan, total_limit)
+        generated = Counter(
+            _card_value(card, "point_id") for card in run.cards
+        )
+        remaining_in_call = per_call_limit
+        quotas = {}
+        for point in points:
+            remaining_for_point = max(
+                0,
+                allocated.get(point.point_id, 0)
+                - generated[point.point_id],
             )
-        else:
-            batch_index = batches.index(selected_ids)
-            base, remainder = divmod(total, len(batches))
-            quota = max(1, base + (1 if batch_index < remainder else 0))
-        return min(remaining, quota)
+            quota = min(remaining_for_point, remaining_in_call)
+            if quota:
+                quotas[point.point_id] = quota
+                remaining_in_call -= quota
+            if remaining_in_call == 0:
+                break
+        return quotas
 
     def _complete(self, **kwargs):
         validate_ai_material_text(
@@ -903,6 +949,7 @@ def _materialize_cards(
     *,
     selected_chunk_ids: tuple[str, ...],
     allowed_point_ids: set[str],
+    point_card_limits: Mapping[str, int],
     max_cards: int,
 ) -> dict[str, tuple[dict[str, str], ...]]:
     if not isinstance(payload, Mapping) or set(payload) != {"cards"}:
@@ -922,8 +969,20 @@ def _materialize_cards(
         for point in plan.points
         if point.point_id in allowed_point_ids
     }
+    if (
+        set(point_card_limits) != set(by_point)
+        or any(
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or not 1 <= value <= 2
+            for value in point_card_limits.values()
+        )
+        or sum(point_card_limits.values()) != max_cards
+    ):
+        raise ValueError("generation point quota is invalid")
     chunk_text = _chunk_text_by_id(run)
     grouped = {chunk_id: [] for chunk_id in selected_chunk_ids}
+    cards_by_point = Counter()
     for index, raw in enumerate(raw_cards):
         if not isinstance(raw, Mapping) or set(raw) != {
             "point_id",
@@ -936,6 +995,9 @@ def _materialize_cards(
         point = by_point.get(point_id)
         if point is None:
             raise ValueError("generation point is not grounded")
+        cards_by_point[point_id] += 1
+        if cards_by_point[point_id] > point_card_limits[point_id]:
+            raise ValueError("generation point quota exceeded")
         chunk_id = next(
             (
                 item
@@ -972,6 +1034,28 @@ def _materialize_cards(
         chunk_id: tuple(cards)
         for chunk_id, cards in grouped.items()
     }
+
+
+def _allocated_point_card_quotas(
+    plan: KnowledgePlan,
+    total_limit: int,
+) -> dict[str, int]:
+    if (
+        isinstance(total_limit, bool)
+        or not isinstance(total_limit, int)
+        or not 1 <= total_limit <= 30
+    ):
+        raise ValueError("generation card limit is invalid")
+    remaining = total_limit
+    quotas = {}
+    for point in plan.points:
+        quota = min(point.desired_card_count, remaining)
+        if quota:
+            quotas[point.point_id] = quota
+            remaining -= quota
+        if remaining == 0:
+            break
+    return quotas
 
 
 def _planner_point_ids(payload: object, plan: KnowledgePlan) -> tuple[str, ...]:

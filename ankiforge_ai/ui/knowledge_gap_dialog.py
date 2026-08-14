@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+
 from aqt.qt import (
     QCheckBox,
     QComboBox,
@@ -53,10 +55,58 @@ _COPY = {
 }
 
 
+@dataclass(frozen=True)
+class KnowledgeGapDialogOutcome:
+    """Immutable status-only result that survives deletion of the Qt dialog."""
+
+    assessment: KnowledgeGapAssessment = field(
+        default_factory=KnowledgeGapAssessment
+    )
+    include_mastered: bool = False
+
+    def __post_init__(self):
+        if not isinstance(self.assessment, KnowledgeGapAssessment):
+            raise TypeError("assessment must be a KnowledgeGapAssessment")
+        if not isinstance(self.include_mastered, bool):
+            raise TypeError("include_mastered must be a bool")
+
+
+class KnowledgeGapResultHolder:
+    """Non-Qt owner for the immutable result of one disposable dialog."""
+
+    def __init__(self):
+        self._outcome = KnowledgeGapDialogOutcome()
+
+    @property
+    def outcome(self) -> KnowledgeGapDialogOutcome:
+        return self._outcome
+
+    def capture(
+        self,
+        assessment: KnowledgeGapAssessment,
+        *,
+        include_mastered: bool,
+    ) -> None:
+        self._outcome = KnowledgeGapDialogOutcome(
+            assessment=assessment,
+            include_mastered=include_mastered,
+        )
+
+    def clear(self) -> None:
+        self._outcome = KnowledgeGapDialogOutcome()
+
+
 class KnowledgeGapDialog(QDialog):
     """Collect bounded statuses; short answers never leave this widget."""
 
-    def __init__(self, questions, *, language="zh", parent=None):
+    def __init__(
+        self,
+        questions,
+        *,
+        language="zh",
+        parent=None,
+        outcome_holder=None,
+    ):
         super().__init__(parent)
         if language not in _COPY:
             raise ValueError("language must be zh or en")
@@ -67,6 +117,11 @@ class KnowledgeGapDialog(QDialog):
             raise ValueError("questions must contain three to five diagnostic items")
         self._questions = resolved
         self._language = language
+        if outcome_holder is None:
+            outcome_holder = KnowledgeGapResultHolder()
+        if not isinstance(outcome_holder, KnowledgeGapResultHolder):
+            raise TypeError("outcome_holder must be a KnowledgeGapResultHolder")
+        self._outcome_holder = outcome_holder
         self._accepted_assessment = False
         self._result_assessment = KnowledgeGapAssessment()
         self._include_mastered_result = False
@@ -112,7 +167,7 @@ class KnowledgeGapDialog(QDialog):
         skip.setProperty("role", "dialogSecondary")
         use.setProperty("role", "dialogPrimary")
         skip.clicked.connect(self.reject)
-        use.clicked.connect(self._accept_assessment)
+        use.clicked.connect(self.accept)
         buttons.addWidget(skip)
         buttons.addWidget(use)
         layout.addLayout(buttons)
@@ -131,11 +186,15 @@ class KnowledgeGapDialog(QDialog):
     def include_mastered(self) -> bool:
         return self._include_mastered_result
 
-    def _accept_assessment(self):
+    def accept(self):
         self._accepted_assessment = True
         self._result_assessment = self._current_status_assessment()
         self._include_mastered_result = bool(
             self.include_mastered_checkbox.isChecked()
+        )
+        self._outcome_holder.capture(
+            self._result_assessment,
+            include_mastered=self._include_mastered_result,
         )
         self._clear_short_answers()
         super().accept()
@@ -148,12 +207,19 @@ class KnowledgeGapDialog(QDialog):
         self._accepted_assessment = False
         self._result_assessment = KnowledgeGapAssessment()
         self._include_mastered_result = False
+        self._outcome_holder.clear()
         self._clear_short_answers()
         super().reject()
 
     def closeEvent(self, event):
+        if not self._accepted_assessment:
+            self._outcome_holder.clear()
         self._clear_short_answers()
         super().closeEvent(event)
 
 
-__all__ = ["KnowledgeGapDialog"]
+__all__ = [
+    "KnowledgeGapDialog",
+    "KnowledgeGapDialogOutcome",
+    "KnowledgeGapResultHolder",
+]

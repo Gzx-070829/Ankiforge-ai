@@ -1,31 +1,92 @@
 import ast
 import importlib
+import json
 import sys
 import types
 import unittest
+from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+import ankiforge_ai
+
+
+class _Signal:
+    def __init__(self):
+        self.callbacks = []
+
+    def connect(self, callback):
+        self.callbacks.append(callback)
+
+    def emit(self, *args):
+        for callback in tuple(self.callbacks):
+            callback(*args)
+
+
+class _QtNamespace(int):
+    def __new__(cls):
+        return int.__new__(cls, 0)
+
+    def __getattr__(self, _name):
+        return self
+
+    def __call__(self, *unused, **kwargs):
+        return self
+
+    def __or__(self, _other):
+        return self
 
 
 class _Fake:
+    instances = []
+
     def __init__(self, *unused, **kwargs):
         self.cleared = False
-        self._text = kwargs.get("text", "")
+        self._text = (
+            unused[0]
+            if unused and isinstance(unused[0], str)
+            else kwargs.get("text", "")
+        )
+        self.clicked = _Signal()
+        self.toggled = _Signal()
+        self.currentIndexChanged = _Signal()
+        self.textChanged = _Signal()
+        self.checked = False
+        self.visible = True
+        self.enabled = True
+        self.properties = {}
+        type(self).instances.append(self)
     def clear(self): self.cleared = True; self._text = ""
     def setAttribute(self, *unused): return None
     def setWindowTitle(self, *unused): return None
     def setMinimumWidth(self, *unused): return None
     def setWordWrap(self, *unused): return None
-    def setProperty(self, *unused): return None
+    def setProperty(self, name, value): self.properties[name] = value
     def setText(self, value): self._text = value
     def text(self): return self._text
+    def setPlaceholderText(self, *unused): return None
+    def setVisible(self, visible): self.visible = bool(visible)
+    def setEnabled(self, enabled): self.enabled = bool(enabled)
+    def setChecked(self, checked): self.checked = bool(checked)
+    def isChecked(self): return self.checked
+    def blockSignals(self, *unused): return None
+    def __getattr__(self, name):
+        if name in {
+            "accepted", "rejected", "destroyed", "finished", "triggered",
+        }:
+            signal = _Signal()
+            setattr(self, name, signal)
+            return signal
+        return lambda *unused, **kwargs: None
 
 
 class _Dialog(_Fake):
     class DialogCode:
         Accepted = 1
         Rejected = 0
-    def reject(self): self.rejected = True
-    def accept(self): self.accepted = True
+    def reject(self): self.rejected = True; self.deleted = True
+    def accept(self): self.accepted = True; self.deleted = True
 
 
 class _Combo(_Fake):
@@ -35,8 +96,7 @@ class _Combo(_Fake):
 
 
 class _Check(_Fake):
-    def __init__(self, *unused, **kwargs): super().__init__(*unused, **kwargs); self.checked=False
-    def isChecked(self): return self.checked
+    pass
 
 
 class _Layout(_Fake):
@@ -57,8 +117,27 @@ def _install_gap_qt():
     qt.QLineEdit = _Fake
     qt.QPushButton = _Fake
     qt.QVBoxLayout = _Layout
-    qt.Qt = types.SimpleNamespace(WidgetAttribute=types.SimpleNamespace(WA_DeleteOnClose=1))
+    qt.QWidget = _Fake
+    qt.QFrame = _Fake
+    qt.QApplication = type(
+        "QApplication",
+        (_Fake,),
+        {
+            "instance": staticmethod(lambda: None),
+            "activeModalWidget": staticmethod(lambda: None),
+        },
+    )
+    qt.pyqtSignal = lambda *unused, **kwargs: _Signal()
+    qt.Qt = _QtNamespace()
+
+    def module_getattr(name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return _Fake
+
+    qt.__getattr__ = module_getattr
     aqt = types.ModuleType("aqt")
+    aqt.mw = None
     aqt.qt = qt
     sys.modules["aqt"] = aqt
     sys.modules["aqt.qt"] = qt
@@ -67,6 +146,24 @@ def _install_gap_qt():
 class _Answer:
     def __init__(self): self.value = "private diagnostic answer"
     def clear(self): self.value = ""
+
+
+class _ValueControl:
+    def __init__(self, value):
+        self.value = value
+
+    def currentData(self):
+        return self.value
+
+
+class _Toggle(_Fake):
+    def __init__(self, checked=False):
+        super().__init__()
+        self.checked = checked
+
+
+class _Label(_Fake):
+    pass
 
 
 class V016GenerationIntegrationTests(unittest.TestCase):
@@ -127,7 +224,161 @@ class V016GenerationIntegrationTests(unittest.TestCase):
     def setUpClass(cls):
         _install_gap_qt()
         sys.modules.pop("ankiforge_ai.ui.knowledge_gap_dialog", None)
+        sys.modules.pop("ankiforge_ai.ui.card_maker_panel", None)
         cls.gap_module = importlib.import_module("ankiforge_ai.ui.knowledge_gap_dialog")
+        cls.panel_module = importlib.import_module("ankiforge_ai.ui.card_maker_panel")
+
+    @staticmethod
+    def _worker_result():
+        from ankiforge_ai.ui.document_import_queue import DocumentImportWorkerResult
+        from tests.test_knowledge_planner_v016 import _matrix_fixture
+
+        document, chunks, analysis = _matrix_fixture()
+        return DocumentImportWorkerResult(
+            document=document,
+            file_type="markdown",
+            importer_name="fixture",
+            analysis=analysis,
+            chunks=chunks,
+        )
+
+    def test_public_accept_captures_immutable_statuses_and_clears_answers(self):
+        from ankiforge_ai.intelligence.knowledge_gap import (
+            DiagnosticQuestion,
+            KnowledgeStatus,
+        )
+
+        holder_type = getattr(self.gap_module, "KnowledgeGapResultHolder", None)
+        self.assertIsNotNone(holder_type)
+        holder = holder_type()
+        questions = tuple(
+            DiagnosticQuestion(
+                question_id=f"gap-{index:02d}-12345678",
+                knowledge_point_id=f"point-{index:016x}",
+                prompt=f"Grounded question {index}?",
+                source_label="material.md",
+            )
+            for index in range(1, 4)
+        )
+        dialog = self.gap_module.KnowledgeGapDialog(
+            questions,
+            language="en",
+            outcome_holder=holder,
+        )
+        dialog._status_combos[0].index = 1
+        dialog._short_answer_inputs[0].setText("private answer")
+        dialog.include_mastered_checkbox.checked = True
+
+        dialog.accept()
+
+        outcome = holder.outcome
+        self.assertEqual(
+            outcome.assessment.statuses,
+            ((questions[0].knowledge_point_id, KnowledgeStatus.MASTERED),),
+        )
+        self.assertTrue(outcome.include_mastered)
+        self.assertTrue(dialog.accepted)
+        self.assertTrue(all(widget.text() == "" for widget in dialog._short_answer_inputs))
+        with self.assertRaises(FrozenInstanceError):
+            outcome.include_mastered = False
+
+    def test_dialog_use_button_calls_public_accept_path(self):
+        from ankiforge_ai.intelligence.knowledge_gap import DiagnosticQuestion
+
+        holder_type = getattr(self.gap_module, "KnowledgeGapResultHolder", None)
+        self.assertIsNotNone(holder_type)
+        holder = holder_type()
+        questions = tuple(
+            DiagnosticQuestion(
+                question_id=f"gap-{index:02d}-87654321",
+                knowledge_point_id=f"point-{index + 10:016x}",
+                prompt=f"Question {index}?",
+                source_label="material.md",
+            )
+            for index in range(1, 4)
+        )
+        before = len(_Fake.instances)
+        dialog = self.gap_module.KnowledgeGapDialog(
+            questions,
+            language="en",
+            outcome_holder=holder,
+        )
+        created = _Fake.instances[before:]
+        use_button = next(widget for widget in created if widget.text() == "Use my answers")
+
+        self.assertEqual(use_button.clicked.callbacks[0].__name__, "accept")
+        use_button.clicked.emit()
+        self.assertTrue(dialog.accepted)
+
+    def test_panel_consumes_gap_holder_after_delete_on_close_without_wrapper_access(self):
+        from ankiforge_ai.intelligence import (
+            IntelligenceLevel,
+            KnowledgeStatus,
+            learning_intent_from_settings,
+        )
+        from ankiforge_ai.intelligence.knowledge_gap import KnowledgeGapAssessment
+        from ankiforge_ai.pipeline.generation_settings import GenerationSettings
+        from ankiforge_ai.ui.universal_document_generation_adapter import (
+            build_imported_knowledge_plan,
+        )
+
+        result = self._worker_result()
+        settings = GenerationSettings(card_mode="auto", card_count="fewer")
+        original_plan = build_imported_knowledge_plan(
+            (result,),
+            learning_intent=learning_intent_from_settings(settings),
+        )
+        mastered_id = original_plan.points[0].point_id
+
+        class DeletedDialog:
+            def __init__(self, questions, *, outcome_holder, **unused):
+                self.questions = questions
+                self.outcome_holder = outcome_holder
+                self.deleted = False
+
+            def exec(self):
+                self.outcome_holder.capture(
+                    KnowledgeGapAssessment(((mastered_id, KnowledgeStatus.MASTERED),)),
+                    include_mastered=False,
+                )
+                self.deleted = True
+                return 1
+
+            def assessment(self):
+                raise AssertionError("deleted dialog wrapper was accessed")
+
+            def include_mastered(self):
+                raise AssertionError("deleted dialog wrapper was accessed")
+
+        panel = object.__new__(self.panel_module.CardMakerPanel)
+        panel._document_import_queue = SimpleNamespace(successful_results=(result,))
+        panel.knowledge_gap_btn = _Toggle(True)
+        panel.knowledge_gap_help_label = _Label()
+        panel.language = "en"
+        panel._next_intelligence_request_id = 0
+        panel._knowledge_gap_assessment = None
+        panel._knowledge_gap_adjustment = None
+        panel._current_intelligence_level = lambda: IntelligenceLevel.FAST
+        panel._update_learning_plan_preview = lambda: None
+        panel._set_generation_message = lambda *_unused: None
+
+        with mock.patch.object(
+            self.panel_module,
+            "KnowledgeGapDialog",
+            DeletedDialog,
+        ):
+            run = panel._prepare_intelligent_generation_run(
+                settings,
+                deck_style_profile=self.panel_module.DeckStyleProfile(),
+            )
+
+        self.assertIsNotNone(run)
+        adjusted = {point.point_id: point for point in run.plan.points}
+        self.assertEqual(adjusted[mastered_id].desired_card_count, 0)
+        self.assertEqual(
+            dict(run.settings_snapshot["gap_status_by_point_id"]),
+            {mastered_id: "mastered"},
+        )
 
     def test_gap_dialog_contract_is_session_only_statuses_and_clears_answers(self):
         source = (Path(__file__).parents[1] / "ankiforge_ai" / "ui" / "knowledge_gap_dialog.py").read_text(encoding="utf-8")
@@ -142,6 +393,335 @@ class V016GenerationIntegrationTests(unittest.TestCase):
         dialog._short_answer_inputs = [answer_one, answer_two]
         dialog._clear_short_answers()
         self.assertEqual((answer_one.value, answer_two.value), ("", ""))
+
+    def test_adjusted_plan_operatively_bounds_fake_provider_points_and_quota(self):
+        from ankiforge_ai.intelligence import (
+            IntelligenceLevel,
+            KnowledgeStatus,
+            apply_knowledge_gap_assessment,
+            learning_intent_from_settings,
+        )
+        from ankiforge_ai.intelligence.knowledge_gap import KnowledgeGapAssessment
+        from ankiforge_ai.pipeline.generation_settings import GenerationSettings
+        from ankiforge_ai.ui.beginner_ai_card_drafts import (
+            BeginnerAIProviderRuntimeSettings,
+        )
+        from ankiforge_ai.ui.universal_document_generation_adapter import (
+            BoundedProviderGenerationAdapter,
+            build_imported_generation_run,
+            build_imported_knowledge_plan,
+        )
+        from ankiforge_ai.workbench.generation_lifecycle import (
+            execute_generation_lifecycle,
+        )
+
+        result = self._worker_result()
+        settings = GenerationSettings(card_mode="auto", card_count="fewer")
+        intent = learning_intent_from_settings(settings)
+        local_plan = build_imported_knowledge_plan(
+            (result,),
+            learning_intent=intent,
+        )
+        self.assertGreaterEqual(len(local_plan.points), 3)
+        shared_chunk = local_plan.chunk_ids[0]
+        desired = (1, 2, 1)
+        base_plan = replace(
+            local_plan,
+            points=tuple(
+                replace(
+                    point,
+                    source_chunk_ids=(shared_chunk,),
+                    desired_card_count=(desired[index] if index < 3 else 0),
+                )
+                for index, point in enumerate(local_plan.points)
+            ),
+        )
+        original_snapshot = replace(base_plan)
+        mastered_id = base_plan.points[0].point_id
+        assessment = KnowledgeGapAssessment(
+            ((mastered_id, KnowledgeStatus.MASTERED),)
+        )
+        adjusted = apply_knowledge_gap_assessment(base_plan, assessment)
+        skipped = apply_knowledge_gap_assessment(base_plan, None)
+        self.assertIs(skipped.adjusted_plan, base_plan)
+
+        runtime = BeginnerAIProviderRuntimeSettings(
+            provider_name="Fake",
+            base_url="https://provider.invalid/v1",
+            model="fake-model",
+            api_key="session-secret",
+        )
+
+        def execute(plan, gap_assessment, request_id):
+            provider_requests = []
+
+            class FakeProvider:
+                def complete_json(self, **kwargs):
+                    self.assert_no_planner(kwargs["purpose"])
+                    request = json.loads(kwargs["user_prompt"])
+                    provider_requests.append(request)
+                    cards = []
+                    for point in request["points"]:
+                        for card_index in range(
+                            point.get("desired_card_count", 1)
+                        ):
+                            cards.append({
+                                "point_id": point["point_id"],
+                                "front": f"Question {card_index}: {point['title']}?",
+                                "back": point["evidence"],
+                                "source_excerpt": point["evidence"],
+                            })
+                    return {"cards": cards}
+
+                @staticmethod
+                def assert_no_planner(purpose):
+                    if purpose != "generate":
+                        raise AssertionError(f"unexpected purpose: {purpose}")
+
+            client = FakeProvider()
+            run = build_imported_generation_run(
+                (result,),
+                generation_settings=settings,
+                level=IntelligenceLevel.FAST,
+                request_id=request_id,
+                learning_intent=intent,
+                plan_override=plan,
+                gap_assessment=gap_assessment,
+            )
+            adapter = BoundedProviderGenerationAdapter(
+                runtime_settings=runtime,
+                generation_settings=settings,
+                provider_client_factory=lambda: client,
+            )
+            completion = execute_generation_lifecycle(
+                run,
+                planner_callback=None,
+                generator_callback=adapter,
+                critic_callback=None,
+            )
+            return provider_requests, completion.run
+
+        skipped_requests, skipped_run = execute(
+            skipped.adjusted_plan,
+            None,
+            1,
+        )
+        adjusted_requests, adjusted_run = execute(
+            adjusted.adjusted_plan,
+            assessment,
+            2,
+        )
+
+        skipped_points = {
+            point["point_id"]: point.get("desired_card_count")
+            for request in skipped_requests
+            for point in request["points"]
+        }
+        adjusted_points = {
+            point["point_id"]: point.get("desired_card_count")
+            for request in adjusted_requests
+            for point in request["points"]
+        }
+        self.assertEqual(skipped_points[mastered_id], 1)
+        self.assertNotIn(mastered_id, adjusted_points)
+        self.assertEqual(sum(adjusted_points.values()), 3)
+        self.assertEqual(
+            sum(request["max_cards"] for request in adjusted_requests),
+            3,
+        )
+        self.assertEqual(len(adjusted_requests), len(skipped_requests))
+        self.assertEqual(len(adjusted_requests), 1)
+        self.assertTrue(all(
+            point["priority"] in {"essential", "important", "optional"}
+            for request in adjusted_requests
+            for point in request["points"]
+        ))
+        self.assertNotIn(
+            mastered_id,
+            {card["point_id"] for card in adjusted_run.cards},
+        )
+        self.assertIn(
+            mastered_id,
+            {card["point_id"] for card in skipped_run.cards},
+        )
+        self.assertEqual(base_plan, original_snapshot)
+
+    def test_target_deck_change_disables_profile_and_invalidates_generation(self):
+        profile = self.panel_module.DeckStyleProfile(
+            enabled=True,
+            selected_deck_id=7,
+            selected_deck_label="Old deck",
+        )
+
+        class Session:
+            def __init__(self):
+                self.invalidations = []
+                self.selected = None
+
+            def invalidate_document_intelligence_artifacts(self, reason):
+                self.invalidations.append(reason)
+
+            def select_anki_deck(self, deck_id, name):
+                self.selected = (deck_id, name)
+
+            def clear_anki_deck_selection(self):
+                self.selected = None
+
+        panel = object.__new__(self.panel_module.CardMakerPanel)
+        panel._deck_style_profile = profile
+        panel.deck_style_btn = _Toggle(True)
+        panel.session = Session()
+        panel._selected_deck = lambda: SimpleNamespace(id=8, name="New deck")
+        panel._render_deck_style_summary = lambda *_unused: None
+        panel._update_optional_guidance_availability = lambda: None
+        panel._after_upstream_change = lambda **_unused: None
+        panel._update_mapping = lambda: None
+
+        panel._on_deck_changed(1)
+
+        self.assertFalse(panel._deck_style_profile.enabled)
+        self.assertFalse(panel.deck_style_btn.isChecked())
+        self.assertEqual(panel.session.selected, (8, "New deck"))
+        self.assertEqual(
+            panel.session.invalidations,
+            ["deck_style_target_changed"],
+        )
+
+    def test_imported_run_snapshot_stays_frozen_after_ui_controls_change(self):
+        from ankiforge_ai.intelligence import IntelligenceLevel, LearningGoal
+
+        result = self._worker_result()
+        panel = object.__new__(self.panel_module.CardMakerPanel)
+        panel.card_mode_combo = _ValueControl("auto")
+        panel.card_count_combo = _ValueControl("fewer")
+        panel.answer_length_combo = _ValueControl("short")
+        panel.output_language_combo = _ValueControl("en")
+        panel.content_depth_combo = _ValueControl("core")
+        panel.learning_intent_selector = SimpleNamespace(
+            selected_goal=lambda: LearningGoal.EXAM_REVIEW
+        )
+        panel._document_import_queue = SimpleNamespace(successful_results=(result,))
+        panel.knowledge_gap_btn = _Toggle(False)
+        panel._knowledge_gap_assessment = None
+        panel._knowledge_gap_adjustment = None
+        panel._next_intelligence_request_id = 0
+        panel._current_intelligence_level = lambda: IntelligenceLevel.FAST
+        panel._update_learning_plan_preview = lambda: None
+        panel._set_generation_message = lambda *_unused: None
+        profile = self.panel_module.DeckStyleProfile(
+            enabled=True,
+            selected_deck_id=7,
+            selected_deck_label="Frozen deck",
+        )
+
+        settings = panel._current_generation_settings()
+        run = panel._prepare_intelligent_generation_run(
+            settings,
+            deck_style_profile=profile,
+        )
+        panel.card_count_combo.value = "more"
+        panel.content_depth_combo.value = "detailed"
+        panel.output_language_combo.value = "zh"
+        panel._deck_style_profile = self.panel_module.DeckStyleProfile()
+
+        self.assertEqual(run.settings_snapshot["generation_settings"]["card_count"], "fewer")
+        self.assertEqual(run.settings_snapshot["generation_settings"]["content_depth"], "core")
+        self.assertEqual(run.settings_snapshot["generation_settings"]["language"], "en")
+        self.assertTrue(run.settings_snapshot["deck_style"]["enabled"])
+        self.assertEqual(run.plan.learning_intent.goal, LearningGoal.EXAM_REVIEW)
+
+    def test_discarding_only_card_recomputes_coverage_and_warns_without_generation(self):
+        from ankiforge_ai.intelligence import (
+            CardCountPreference,
+            ContentDepth,
+            IntelligenceLevel,
+            LearningGoal,
+            LearningIntent,
+            create_generation_run,
+        )
+        from ankiforge_ai.intelligence.planning import KnowledgePlan
+        from ankiforge_ai.ui.beginner_flow_models import (
+            BeginnerAICardDraft,
+            BeginnerFlowSession,
+        )
+        from tests.test_knowledge_gap_v016 import _point
+
+        point = _point(1)
+        plan = KnowledgePlan(
+            plan_id="plan-1234567890abcdef",
+            document_id="document-coverage",
+            source="local",
+            chunk_ids=point.source_chunk_ids,
+            points=(point,),
+            learning_intent=LearningIntent(
+                LearningGoal.CORE_UNDERSTANDING,
+                ContentDepth.STANDARD,
+                CardCountPreference(1, 1, 1),
+            ),
+        )
+        run = create_generation_run(
+            run_id="run-1234567890abcdef",
+            request_id=1,
+            document_id=plan.document_id,
+            document_hash="a" * 64,
+            document_snapshot={},
+            settings_snapshot={},
+            chunk_ids=plan.chunk_ids,
+            level=IntelligenceLevel.FAST,
+        )
+        run = replace(run, plan=plan)
+        session = BeginnerFlowSession()
+        session.update_material("Grounded source material")
+        session.apply_ai_candidate_card_drafts((
+            BeginnerAICardDraft(
+                id="draft-1",
+                front="Question?",
+                back="Answer.",
+                source_excerpt="Grounded source material",
+                source_candidate_id="card-1234567890abcdef",
+                knowledge_point_id=point.point_id,
+            ),
+        ))
+        card_id = session.candidate_card_previews[0].id
+
+        class ReviewUseCases:
+            def set_decision(self, candidate_id, decision):
+                session.set_candidate_review_decision(
+                    candidate_id,
+                    "skip_for_now" if decision == "discard" else decision,
+                )
+
+        panel = object.__new__(self.panel_module.CardMakerPanel)
+        panel.session = session
+        panel.review_use_cases = ReviewUseCases()
+        panel._last_intelligence_run = run
+        panel._review_context_by_candidate_id = {
+            card_id: {
+                "point_id": point.point_id,
+                "section_id": point.section_id,
+            }
+        }
+        panel._review_coverage_report = None
+        panel.review_coverage_label = _Label()
+        panel._select_review_candidate = lambda *_unused: None
+        panel._clear_duplicate_state = lambda: None
+        panel._refresh_product_state = lambda: None
+        panel._set_status_role = (
+            lambda label, role: label.setProperty("role", role)
+        )
+        panel.t = lambda key, **values: (
+            f"kept={values['kept']} uncovered={values['uncovered']}"
+            if key == "review_coverage_summary"
+            else "Core coverage is now incomplete"
+        )
+
+        panel._set_card_decision(card_id, "discard", True)
+
+        self.assertIsNotNone(panel._review_coverage_report)
+        self.assertEqual(panel.review_coverage_label.properties["role"], "warning")
+        self.assertIn("uncovered=1", panel.review_coverage_label.text())
+        self.assertIn("incomplete", panel.review_coverage_label.text())
+        self.assertEqual(run.call_budget.call_count, 0)
 
     def test_gap_question_rows_are_bounded_three_to_five_and_close_paths_clear(self):
         source = (Path(__file__).parents[1] / "ankiforge_ai" / "ui" / "knowledge_gap_dialog.py").read_text(encoding="utf-8")

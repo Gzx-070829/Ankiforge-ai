@@ -842,7 +842,12 @@ class UniversalDocumentUIContractTests(unittest.TestCase):
 
         checking = transition_run(reviewing, GenerationStage.CHECKING_COVERAGE)
         checking = reserve_run_call(checking, CallPurpose.SUPPLEMENT)
-        adapter.supplement_callback(checking, (first_point.point_id,))
+        supplement_point = next(
+            point
+            for point in run.plan.points
+            if point.point_id != first_point.point_id
+        )
+        adapter.supplement_callback(checking, (supplement_point.point_id,))
 
         self.assertEqual(
             [purpose for purpose, _request in captured],
