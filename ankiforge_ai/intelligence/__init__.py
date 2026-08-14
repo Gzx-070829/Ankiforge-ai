@@ -80,11 +80,14 @@ from .template_router import route_template
 from .planning import (
     KnowledgePlan,
     KnowledgePointPlan,
+    OmittedKnowledgePointRecord,
     PlanCoverage,
     SUPPORTED_POINT_TYPES,
     SUPPORTED_TEMPLATES,
     assess_plan_coverage,
+    build_knowledge_plan_id,
     build_local_knowledge_plan,
+    knowledge_point_plan_from_legacy,
     parse_llm_knowledge_plan,
 )
 
@@ -119,6 +122,7 @@ __all__ = [
     "LearningIntentRecommendation",
     "KnowledgePlan",
     "KnowledgePointPlan",
+    "OmittedKnowledgePointRecord",
     "MAX_AI_CALLS_PER_RUN",
     "PlanEstimate",
     "PlanCoverage",
@@ -132,8 +136,10 @@ __all__ = [
     "apply_failed_chunk_retry",
     "assess_generation_coverage",
     "assess_plan_coverage",
+    "build_knowledge_plan_id",
     "build_deck_style_query",
     "build_local_knowledge_plan",
+    "knowledge_point_plan_from_legacy",
     "canonicalize_card_text",
     "chunk_document",
     "complete_run",

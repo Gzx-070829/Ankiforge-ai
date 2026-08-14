@@ -178,6 +178,41 @@ class KnowledgePlannerCanonicalModelTests(unittest.TestCase):
                 learning_intent=LearningIntent(),
             )
 
+    def test_legacy_constructor_aliases_are_rejected_and_explicit_factory_is_required(self):
+        from ankiforge_ai.intelligence import planning
+
+        with self.assertRaises(TypeError):
+            KnowledgePointPlan(
+                point_id=self.point.point_id,
+                title=self.point.title,
+                point_type=self.point.point_type,
+                priority="high",
+                section_id=self.point.section_id,
+                source_chunk_ids=self.point.source_chunk_ids,
+                source_locations=self.point.source_locations,
+                recommended_template="concept",
+                rationale="legacy reason",
+            )
+        with self.assertRaises(TypeError):
+            replace(self.point, recommended_template="quick_review")
+
+        factory = getattr(planning, "knowledge_point_plan_from_legacy", None)
+        self.assertTrue(callable(factory))
+        restored = factory(
+            point_id=self.point.point_id,
+            title=self.point.title,
+            point_type=self.point.point_type,
+            priority="high",
+            section_id=self.point.section_id,
+            source_chunk_ids=self.point.source_chunk_ids,
+            source_locations=self.point.source_locations,
+            recommended_template="exam_answer",
+            rationale="legacy reason",
+        )
+        self.assertEqual(restored.knowledge_point_id, self.point.knowledge_point_id)
+        self.assertEqual(restored.priority, KnowledgePointPriority.ESSENTIAL)
+        self.assertEqual(restored.recommended_template_id, "exam")
+
 
 class KnowledgePlannerBehaviorMatrixTests(unittest.TestCase):
     @classmethod
@@ -283,6 +318,46 @@ class KnowledgePlannerBehaviorMatrixTests(unittest.TestCase):
         self.assertEqual(capped.points, uncapped.points[:3])
         self.assertTrue(all(point.priority is KnowledgePointPriority.ESSENTIAL for point in capped.points))
 
+    def test_hard_cap_records_omitted_eligible_essentials_as_safe_metadata(self):
+        capped_intent = LearningIntent(
+            LearningGoal.EXAM_REVIEW,
+            ContentDepth.DETAILED,
+            CardCountPreference(2, 3, 3),
+        )
+        uncapped_intent = replace(
+            capped_intent,
+            card_count=CardCountPreference(8, 12, 12),
+        )
+        capped = build_local_knowledge_plan(
+            self.document,
+            self.chunks,
+            self.analysis,
+            learning_intent=capped_intent,
+        )
+        uncapped = build_local_knowledge_plan(
+            self.document,
+            self.chunks,
+            self.analysis,
+            learning_intent=uncapped_intent,
+        )
+        selected_ids = {point.point_id for point in capped.points}
+        expected = tuple(
+            point.point_id
+            for point in uncapped.points
+            if point.priority is KnowledgePointPriority.ESSENTIAL
+            and point.point_id not in selected_ids
+        )
+
+        records = capped.omitted_essential_points
+        self.assertEqual(tuple(record.point_id for record in records), expected)
+        self.assertTrue(records)
+        self.assertTrue(
+            all(record.coverage_status is CoverageStatus.MISSING for record in records)
+        )
+        rendered = repr(records)
+        self.assertNotIn("Learning objective", rendered)
+        self.assertNotIn("normalization.md", rendered)
+
 
 class KnowledgePlannerLLMCompatibilityTests(unittest.TestCase):
     def setUp(self):
@@ -343,6 +418,70 @@ class KnowledgePlannerLLMCompatibilityTests(unittest.TestCase):
         if eligible.point_type == "exam":
             self.assertEqual(parsed.points[0].recommended_template_id, "exam")
 
+    def test_provider_cannot_add_same_section_source_chunk_or_location(self):
+        detailed_intent = replace(self.intent, depth=ContentDepth.DETAILED)
+        local = build_local_knowledge_plan(
+            self.document,
+            self.chunks,
+            self.analysis,
+            learning_intent=detailed_intent,
+        )
+        eligible = next(
+            point for point in local.points if point.section_id == "causality"
+        )
+        extra = next(
+            chunk
+            for chunk in self.chunks
+            if chunk.section_id == eligible.section_id
+            and chunk.chunk_id not in eligible.source_chunk_ids
+        )
+        payload = {
+            "points": [
+                {
+                    "title": eligible.title,
+                    "point_type": eligible.point_type,
+                    "priority": "high",
+                    "source_chunk_ids": [*eligible.source_chunk_ids, extra.chunk_id],
+                    "recommended_template": eligible.recommended_template,
+                    "rationale": "attempted_source_expansion",
+                }
+            ]
+        }
+
+        parsed = parse_llm_knowledge_plan(
+            payload,
+            self.document,
+            self.chunks,
+            fallback_plan=local,
+            learning_intent=detailed_intent,
+        )
+
+        self.assertEqual(parsed.source, "llm")
+        self.assertEqual(parsed.points[0].source_chunk_ids, eligible.source_chunk_ids)
+        self.assertEqual(parsed.points[0].source_locations, eligible.source_locations)
+
+    def test_invalid_nondefault_fallback_rebuilds_with_fallback_intent(self):
+        invalid = replace(
+            self.local,
+            points=(replace(self.local.points[0], title="Invented title"),),
+        )
+
+        rebuilt = parse_llm_knowledge_plan(
+            None,
+            self.document,
+            self.chunks,
+            fallback_plan=invalid,
+        )
+
+        expected = build_local_knowledge_plan(
+            self.document,
+            self.chunks,
+            self.analysis,
+            learning_intent=self.intent,
+        )
+        self.assertEqual(rebuilt, expected)
+        self.assertEqual(rebuilt.learning_intent, self.intent)
+
 
 class ImportedKnowledgePlanTests(unittest.TestCase):
     def test_batch_helper_preserves_intent_and_includes_it_in_plan_identity(self):
@@ -373,6 +512,48 @@ class ImportedKnowledgePlanTests(unittest.TestCase):
         self.assertTrue(
             all(point.coverage_status is CoverageStatus.PLANNED for point in core.points)
         )
+
+    def test_full_card_count_intent_participates_in_local_and_imported_plan_ids(self):
+        document, chunks, analysis = _matrix_fixture()
+        first_intent = LearningIntent(
+            LearningGoal.CORE_UNDERSTANDING,
+            ContentDepth.DETAILED,
+            CardCountPreference(1, 12, 12),
+        )
+        second_intent = replace(
+            first_intent,
+            card_count=CardCountPreference(8, 12, 12),
+        )
+        first_local = build_local_knowledge_plan(
+            document, chunks, analysis, learning_intent=first_intent
+        )
+        second_local = build_local_knowledge_plan(
+            document, chunks, analysis, learning_intent=second_intent
+        )
+        self.assertEqual(
+            tuple(point.point_id for point in first_local.points),
+            tuple(point.point_id for point in second_local.points),
+        )
+        self.assertNotEqual(first_local.plan_id, second_local.plan_id)
+
+        result = DocumentImportWorkerResult(
+            document=document,
+            file_type="markdown",
+            importer_name="fixture",
+            analysis=analysis,
+            chunks=chunks,
+        )
+        first_imported = build_imported_knowledge_plan(
+            (result,), learning_intent=first_intent
+        )
+        second_imported = build_imported_knowledge_plan(
+            (result,), learning_intent=second_intent
+        )
+        self.assertEqual(
+            tuple(point.point_id for point in first_imported.points),
+            tuple(point.point_id for point in second_imported.points),
+        )
+        self.assertNotEqual(first_imported.plan_id, second_imported.plan_id)
 
 
 if __name__ == "__main__":

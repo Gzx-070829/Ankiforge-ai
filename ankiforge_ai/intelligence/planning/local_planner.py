@@ -21,7 +21,12 @@ from ..learning_intent import (
 )
 from ..models import DocumentAnalysis
 from ..template_router import route_template
-from .models import KnowledgePlan, KnowledgePointPlan
+from .models import (
+    KnowledgePlan,
+    KnowledgePointPlan,
+    OmittedKnowledgePointRecord,
+    build_knowledge_plan_id,
+)
 
 
 MAX_PLAN_POINTS = 96
@@ -170,11 +175,16 @@ def build_local_knowledge_plan(
                 _stable_point_id(document.document_id, candidate),
             )
         )
-    eligible = eligible[:point_limit]
+    selected_candidates = eligible[:point_limit]
+    omitted_candidates = tuple(
+        candidate
+        for candidate in eligible[point_limit:]
+        if candidate.priority is KnowledgePointPriority.ESSENTIAL
+    )
 
     selected = []
     seen_titles = set()
-    for candidate in eligible:
+    for candidate in selected_candidates:
         normalized_title = normalize_point_text(candidate.title)
         if normalized_title in seen_titles:
             continue
@@ -208,23 +218,31 @@ def build_local_knowledge_plan(
         )
 
     chunk_ids = tuple(chunk.chunk_id for chunk in resolved_chunks)
-    plan_digest = hashlib.sha256(
-        "\x1f".join(
-            (
-                document.document_id,
-                "local",
-                intent.goal.value,
-                intent.depth.value,
-                *(point.point_id for point in selected),
-            )
-        ).encode("utf-8")
-    ).hexdigest()[:16]
+    omitted = tuple(
+        OmittedKnowledgePointRecord(
+            knowledge_point_id=_stable_point_id(document.document_id, candidate),
+            section_id=candidate.chunk.section_id,
+            source_chunk_ids=(candidate.chunk.chunk_id,),
+            learning_goal=intent.goal,
+            priority=KnowledgePointPriority.ESSENTIAL,
+            coverage_status=CoverageStatus.MISSING,
+            reason_code=candidate.reason_code,
+        )
+        for candidate in omitted_candidates
+    )
     return KnowledgePlan(
-        plan_id="plan-" + plan_digest,
+        plan_id=build_knowledge_plan_id(
+            document_id=document.document_id,
+            source="local",
+            learning_intent=intent,
+            planning_version="v0.16",
+            point_ids=(point.point_id for point in selected),
+        ),
         document_id=document.document_id,
         source="local",
         chunk_ids=chunk_ids,
         points=tuple(selected),
+        omitted_essential_points=omitted,
         learning_intent=intent,
     )
 

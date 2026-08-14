@@ -380,6 +380,7 @@ class KnowledgePlannerV014Tests(unittest.TestCase):
                 self.document,
                 self.chunks,
                 self.analysis,
+                learning_intent=self.local.learning_intent,
             ),
         )
         self.assertIsNot(result, invalid_fallback)
@@ -613,7 +614,7 @@ class KnowledgePlannerV014Tests(unittest.TestCase):
 
         self.assertIs(result, self.local)
 
-    def test_llm_location_dedup_is_linear_and_preserves_order(self):
+    def test_llm_source_expansion_is_ignored_and_authoritative_locations_are_preserved(self):
         locations = tuple(
             _CountingLocation(
                 file_label="plan.md",
@@ -665,7 +666,14 @@ class KnowledgePlannerV014Tests(unittest.TestCase):
         )
 
         self.assertEqual(plan.source, "llm")
-        self.assertEqual(plan.points[0].source_locations, locations)
+        self.assertEqual(
+            plan.points[0].source_chunk_ids,
+            fallback.points[0].source_chunk_ids,
+        )
+        self.assertEqual(
+            plan.points[0].source_locations,
+            fallback.points[0].source_locations,
+        )
         self.assertLess(_CountingLocation.comparison_count, 300)
 
     def test_plan_repr_never_dumps_source_or_rationale(self):

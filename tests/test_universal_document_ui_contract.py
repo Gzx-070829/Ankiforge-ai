@@ -10,7 +10,7 @@ from ankiforge_ai.intelligence import (
     GenerationStage,
     IntelligenceLevel,
     KnowledgePlan,
-    KnowledgePointPlan,
+    knowledge_point_plan_from_legacy as KnowledgePointPlan,
     build_local_knowledge_plan,
     create_generation_run,
     estimate_generation,

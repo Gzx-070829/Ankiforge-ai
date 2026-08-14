@@ -15,12 +15,16 @@ from .models import (
     SUPPORTED_TEMPLATES,
     KnowledgePlan,
     KnowledgePointPlan,
+    OmittedKnowledgePointRecord,
     PlanCoverage,
+    build_knowledge_plan_id,
+    knowledge_point_plan_from_legacy,
 )
 
 __all__ = [
     "KnowledgePlan",
     "KnowledgePointPlan",
+    "OmittedKnowledgePointRecord",
     "CoverageStatus",
     "KnowledgePointPriority",
     "LearningGoal",
@@ -30,6 +34,8 @@ __all__ = [
     "SUPPORTED_POINT_TYPES",
     "SUPPORTED_TEMPLATES",
     "assess_plan_coverage",
+    "build_knowledge_plan_id",
     "build_local_knowledge_plan",
+    "knowledge_point_plan_from_legacy",
     "parse_llm_knowledge_plan",
 ]

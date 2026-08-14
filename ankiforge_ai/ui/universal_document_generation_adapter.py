@@ -11,14 +11,20 @@ from dataclasses import dataclass, field, replace
 from ..document import SourceSpan, source_span_from_chunk
 from ..intelligence import (
     CallPurpose,
+    CoverageStatus,
     GenerationRun,
     IntelligenceLevel,
     KnowledgePlan,
+    KnowledgePointPriority,
     LearningIntent,
     create_generation_run,
     learning_intent_from_settings,
 )
-from ..intelligence.planning import build_local_knowledge_plan
+from ..intelligence.planning import (
+    OmittedKnowledgePointRecord,
+    build_knowledge_plan_id,
+    build_local_knowledge_plan,
+)
 from ..pipeline.generation_settings import (
     GenerationSettings,
     card_limit_for_settings,
@@ -270,15 +276,19 @@ class BoundedProviderGenerationAdapter:
         ordered += tuple(
             point for point in plan.points if point.point_id not in point_ids
         )
-        digest = hashlib.sha256(
-            "\x1f".join(point.point_id for point in ordered).encode("utf-8")
-        ).hexdigest()[:16]
         return KnowledgePlan(
-            plan_id=f"plan-{digest}",
+            plan_id=build_knowledge_plan_id(
+                document_id=plan.document_id,
+                source="llm",
+                learning_intent=plan.learning_intent,
+                planning_version=plan.planning_version,
+                point_ids=(point.point_id for point in ordered),
+            ),
             document_id=plan.document_id,
             source="llm",
             chunk_ids=plan.chunk_ids,
             points=ordered,
+            omitted_essential_points=plan.omitted_essential_points,
             learning_intent=plan.learning_intent,
             planning_version=plan.planning_version,
         )
@@ -599,41 +609,79 @@ def build_imported_knowledge_plan(
         )
         for result in selected
     )
-    points = tuple(
+    all_points = tuple(
         replace(
             point,
-            section_id=(
-                "batch-section-"
-                + hashlib.sha256(
-                    f"{result.document.document_id}\x1f"
-                    f"{point.section_id}".encode("utf-8")
-                ).hexdigest()[:16]
+            section_id=_batch_section_id(
+                result.document.document_id,
+                point.section_id,
             ),
         )
         for result, plan in zip(selected, local_plans)
         for point in plan.points
-    )[: learning_intent.card_count.hard_max]
+    )
+    points = all_points[: learning_intent.card_count.hard_max]
     if not points or len(points) > 96:
         raise ValueError("planning_failed")
     digest = _batch_digest(selected, chunks)
     document_id = f"batch-{digest[:16]}"
-    plan_digest = hashlib.sha256(
-        "\x1f".join(
-            (
-                digest,
-                learning_intent.goal.value,
-                learning_intent.depth.value,
-                *(point.point_id for point in points),
+    selected_ids = {point.point_id for point in points}
+    omitted_candidates = (
+        *(
+            OmittedKnowledgePointRecord(
+                knowledge_point_id=point.point_id,
+                section_id=point.section_id,
+                source_chunk_ids=point.source_chunk_ids,
+                learning_goal=point.learning_goal,
+                priority=KnowledgePointPriority.ESSENTIAL,
+                coverage_status=CoverageStatus.MISSING,
+                reason_code=point.reason_code,
             )
-        ).encode("utf-8")
-    ).hexdigest()
+            for point in all_points[learning_intent.card_count.hard_max :]
+            if point.priority is KnowledgePointPriority.ESSENTIAL
+        ),
+        *(
+            replace(
+                record,
+                section_id=_batch_section_id(
+                    result.document.document_id,
+                    record.section_id,
+                ),
+            )
+            for result, plan in zip(selected, local_plans)
+            for record in plan.omitted_essential_points
+        ),
+    )
+    omitted = []
+    omitted_ids = set()
+    for record in omitted_candidates:
+        if record.point_id in selected_ids or record.point_id in omitted_ids:
+            continue
+        omitted_ids.add(record.point_id)
+        omitted.append(record)
     return KnowledgePlan(
-        plan_id=f"plan-{plan_digest[:16]}",
+        plan_id=build_knowledge_plan_id(
+            document_id=document_id,
+            source="local",
+            learning_intent=learning_intent,
+            planning_version="v0.16",
+            point_ids=(point.point_id for point in points),
+        ),
         document_id=document_id,
         source="local",
         chunk_ids=tuple(chunk.chunk_id for chunk in chunks),
         points=points,
+        omitted_essential_points=tuple(omitted),
         learning_intent=learning_intent,
+    )
+
+
+def _batch_section_id(document_id: str, section_id: str) -> str:
+    return (
+        "batch-section-"
+        + hashlib.sha256(
+            f"{document_id}\x1f{section_id}".encode("utf-8")
+        ).hexdigest()[:16]
     )
 
 

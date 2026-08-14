@@ -11,7 +11,10 @@ from ankiforge_ai.intelligence.critic import (
 from ankiforge_ai.intelligence.call_budget import CallBudget
 from ankiforge_ai.intelligence.call_budget import CallPurpose
 from ankiforge_ai.intelligence.coverage import assess_generation_coverage
-from ankiforge_ai.intelligence.planning import KnowledgePlan, KnowledgePointPlan
+from ankiforge_ai.intelligence.planning import (
+    KnowledgePlan,
+    knowledge_point_plan_from_legacy as KnowledgePointPlan,
+)
 from ankiforge_ai.intelligence.generation_run import (
     GenerationRunStatus,
     GenerationStage,
@@ -1310,7 +1313,7 @@ class IntelligentGenerationTaskControllerTests(unittest.TestCase):
             points=(
                 replace(
                     plan.points[0],
-                    recommended_template="quick_review",
+                    recommended_template_id="quick_review",
                 ),
             ),
         )

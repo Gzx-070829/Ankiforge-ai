@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from collections.abc import Mapping
 from itertools import islice
@@ -29,6 +28,7 @@ from .models import (
     SUPPORTED_TEMPLATES,
     KnowledgePlan,
     KnowledgePointPlan,
+    build_knowledge_plan_id,
 )
 
 
@@ -87,11 +87,7 @@ def parse_llm_knowledge_plan(
     local_fallback = build_local_knowledge_plan(
         document,
         resolved_chunks,
-        **(
-            {"learning_intent": intent}
-            if learning_intent is not None
-            else {}
-        ),
+        learning_intent=intent,
     )
     fallback = (
         fallback_plan
@@ -286,8 +282,8 @@ def _parse_payload(
                 learning_goal=authoritative.learning_goal,
                 priority=authoritative.priority,
                 section_id=authoritative.section_id,
-                source_chunk_ids=source_chunk_ids,
-                source_locations=_ordered_locations(source_chunks),
+                source_chunk_ids=authoritative.source_chunk_ids,
+                source_locations=authoritative.source_locations,
                 recommended_template_id=authoritative.recommended_template_id,
                 rationale_internal=authoritative.rationale_internal,
                 coverage_status=authoritative.coverage_status,
@@ -300,23 +296,19 @@ def _parse_payload(
     if not points:
         raise ValueError("planner result contained no unique grounded points")
     chunk_ids = tuple(chunk.chunk_id for chunk in chunks)
-    plan_digest = hashlib.sha256(
-        "\x1f".join(
-            (
-                document.document_id,
-                "llm",
-                learning_intent.goal.value,
-                learning_intent.depth.value,
-                *(point.point_id for point in points),
-            )
-        ).encode("utf-8")
-    ).hexdigest()[:16]
     return KnowledgePlan(
-        plan_id="plan-" + plan_digest,
+        plan_id=build_knowledge_plan_id(
+            document_id=document.document_id,
+            source="llm",
+            learning_intent=learning_intent,
+            planning_version="v0.16",
+            point_ids=(point.point_id for point in points),
+        ),
         document_id=document.document_id,
         source="llm",
         chunk_ids=chunk_ids,
         points=tuple(points),
+        omitted_essential_points=local_plan.omitted_essential_points,
         learning_intent=learning_intent,
     )
 

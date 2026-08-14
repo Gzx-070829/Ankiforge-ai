@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass, field
 from itertools import islice
@@ -60,7 +61,7 @@ SUPPORTED_TEMPLATES = frozenset(
 )
 
 
-@dataclass(frozen=True, repr=False, init=False)
+@dataclass(frozen=True, repr=False)
 class KnowledgePointPlan:
     knowledge_point_id: str
     title: str
@@ -77,90 +78,6 @@ class KnowledgePointPlan:
     optional_detail: str | None
     confidence: float
     reason_code: str
-
-    def __init__(
-        self,
-        knowledge_point_id=None,
-        title=None,
-        point_type=None,
-        learning_goal=None,
-        priority=None,
-        section_id=None,
-        source_chunk_ids=None,
-        source_locations=None,
-        recommended_template_id=None,
-        rationale_internal=None,
-        coverage_status=None,
-        desired_card_count=None,
-        optional_detail=None,
-        confidence=None,
-        reason_code=None,
-        *,
-        point_id=None,
-        recommended_template=None,
-        rationale=None,
-    ) -> None:
-        legacy = knowledge_point_id is None and point_id is not None
-        if legacy:
-            knowledge_point_id = point_id
-            learning_goal = (
-                LearningGoal.CORE_UNDERSTANDING
-                if learning_goal is None
-                else learning_goal
-            )
-            priority = _LEGACY_PRIORITY.get(priority, priority)
-            recommended_template_id = _LEGACY_TEMPLATE.get(
-                recommended_template,
-                recommended_template,
-            )
-            rationale_internal = rationale
-            coverage_status = (
-                CoverageStatus.PLANNED
-                if coverage_status is None
-                else coverage_status
-            )
-            desired_card_count = (
-                1 if desired_card_count is None else desired_card_count
-            )
-            confidence = 1.0 if confidence is None else confidence
-            reason_code = "legacy_import" if reason_code is None else reason_code
-        else:
-            if point_id is not None:
-                knowledge_point_id = point_id
-            if recommended_template is not None:
-                recommended_template_id = _LEGACY_TEMPLATE.get(
-                    recommended_template,
-                    recommended_template,
-                )
-            if rationale is not None:
-                rationale_internal = rationale
-        required = {
-            "knowledge_point_id": knowledge_point_id,
-            "title": title,
-            "point_type": point_type,
-            "learning_goal": learning_goal,
-            "priority": priority,
-            "section_id": section_id,
-            "source_chunk_ids": source_chunk_ids,
-            "source_locations": source_locations,
-            "recommended_template_id": recommended_template_id,
-            "rationale_internal": rationale_internal,
-            "coverage_status": coverage_status,
-            "desired_card_count": desired_card_count,
-            "confidence": confidence,
-            "reason_code": reason_code,
-        }
-        missing = tuple(name for name, value in required.items() if value is None)
-        if missing:
-            raise TypeError(
-                "missing required canonical fields: " + ", ".join(missing)
-            )
-        for name, value in (
-            *required.items(),
-            ("optional_detail", optional_detail),
-        ):
-            object.__setattr__(self, name, value)
-        self.__post_init__()
 
     def __post_init__(self) -> None:
         if not isinstance(
@@ -265,6 +182,110 @@ class KnowledgePointPlan:
         )
 
 
+def knowledge_point_plan_from_legacy(
+    *,
+    point_id,
+    title,
+    point_type,
+    priority,
+    section_id,
+    source_chunk_ids,
+    source_locations,
+    recommended_template,
+    rationale,
+) -> KnowledgePointPlan:
+    """Deserialize the exact pre-v0.16 point shape into canonical fields."""
+
+    try:
+        canonical_priority = _LEGACY_PRIORITY[priority]
+    except (KeyError, TypeError):
+        raise ValueError("legacy priority must be high, medium, or low") from None
+    canonical_template = _LEGACY_TEMPLATE.get(
+        recommended_template,
+        recommended_template,
+    )
+    return KnowledgePointPlan(
+        knowledge_point_id=point_id,
+        title=title,
+        point_type=point_type,
+        learning_goal=LearningGoal.CORE_UNDERSTANDING,
+        priority=canonical_priority,
+        section_id=section_id,
+        source_chunk_ids=source_chunk_ids,
+        source_locations=source_locations,
+        recommended_template_id=canonical_template,
+        rationale_internal=rationale,
+        coverage_status=CoverageStatus.PLANNED,
+        desired_card_count=1,
+        optional_detail=None,
+        confidence=1.0,
+        reason_code="legacy_import",
+    )
+
+
+@dataclass(frozen=True, repr=False)
+class OmittedKnowledgePointRecord:
+    knowledge_point_id: str
+    section_id: str
+    source_chunk_ids: tuple[str, ...]
+    learning_goal: LearningGoal
+    priority: KnowledgePointPriority
+    coverage_status: CoverageStatus
+    reason_code: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(
+            self.knowledge_point_id, str
+        ) or not _SAFE_POINT_ID.fullmatch(self.knowledge_point_id):
+            raise ValueError("knowledge_point_id must be a safe stable identifier")
+        _validate_id(self.section_id, "section_id")
+        chunk_ids = _validated_ids(
+            self.source_chunk_ids,
+            MAX_POINT_SOURCE_CHUNKS,
+            _SAFE_CHUNK_ID,
+            "source_chunk_ids",
+        )
+        if not chunk_ids:
+            raise ValueError("source_chunk_ids must not be empty")
+        try:
+            learning_goal = LearningGoal(self.learning_goal)
+        except (TypeError, ValueError):
+            raise ValueError("learning_goal must be a supported LearningGoal") from None
+        try:
+            priority = KnowledgePointPriority(self.priority)
+        except (TypeError, ValueError):
+            raise ValueError("priority must be a supported priority") from None
+        try:
+            coverage_status = CoverageStatus(self.coverage_status)
+        except (TypeError, ValueError):
+            raise ValueError("coverage_status must be supported") from None
+        if priority is not KnowledgePointPriority.ESSENTIAL:
+            raise ValueError("omitted point priority must be essential")
+        if coverage_status is not CoverageStatus.MISSING:
+            raise ValueError("omitted point coverage_status must be missing")
+        if (
+            not isinstance(self.reason_code, str)
+            or not _SAFE_REASON_CODE.fullmatch(self.reason_code)
+        ):
+            raise ValueError("reason_code must be a safe bounded code")
+        object.__setattr__(self, "source_chunk_ids", chunk_ids)
+        object.__setattr__(self, "learning_goal", learning_goal)
+        object.__setattr__(self, "priority", priority)
+        object.__setattr__(self, "coverage_status", coverage_status)
+
+    @property
+    def point_id(self) -> str:
+        return self.knowledge_point_id
+
+    def __repr__(self) -> str:
+        return (
+            "OmittedKnowledgePointRecord("
+            f"knowledge_point_id={self.knowledge_point_id!r}, "
+            f"section_id={self.section_id!r}, "
+            f"source_chunks={len(self.source_chunk_ids)})"
+        )
+
+
 @dataclass(frozen=True, repr=False)
 class KnowledgePlan:
     plan_id: str
@@ -272,6 +293,7 @@ class KnowledgePlan:
     source: str
     chunk_ids: tuple[str, ...]
     points: tuple[KnowledgePointPlan, ...]
+    omitted_essential_points: tuple[OmittedKnowledgePointRecord, ...] = ()
     learning_intent: LearningIntent = field(default_factory=LearningIntent)
     planning_version: str = "v0.16"
 
@@ -293,6 +315,11 @@ class KnowledgePlan:
             "chunk_ids",
         )
         points = _bounded_tuple(self.points, MAX_PLAN_POINTS, "points")
+        omitted = _bounded_tuple(
+            self.omitted_essential_points,
+            MAX_PLAN_POINTS,
+            "omitted_essential_points",
+        )
         if (
             not all(isinstance(chunk_id, str) for chunk_id in chunk_ids)
             or len(set(chunk_ids)) != len(chunk_ids)
@@ -303,22 +330,76 @@ class KnowledgePlan:
             raise ValueError("plan points must be valid and bounded")
         if len({point.point_id for point in points}) != len(points):
             raise ValueError("plan point IDs must be unique")
+        if not all(isinstance(item, OmittedKnowledgePointRecord) for item in omitted):
+            raise ValueError("omitted_essential_points must contain safe records")
+        omitted_ids = tuple(item.point_id for item in omitted)
+        if len(set(omitted_ids)) != len(omitted_ids):
+            raise ValueError("omitted essential point IDs must be unique")
+        if set(omitted_ids) & {point.point_id for point in points}:
+            raise ValueError("selected and omitted point IDs overlap")
         chunk_id_set = set(chunk_ids)
         if any(
             not set(point.source_chunk_ids).issubset(chunk_id_set)
             for point in points
+        ) or any(
+            not set(item.source_chunk_ids).issubset(chunk_id_set)
+            for item in omitted
         ):
             raise ValueError("plan point reference is absent from plan chunk_ids")
         object.__setattr__(self, "chunk_ids", chunk_ids)
         object.__setattr__(self, "points", points)
+        object.__setattr__(self, "omitted_essential_points", omitted)
 
     def __repr__(self) -> str:
         return (
             "KnowledgePlan("
             f"plan_id={self.plan_id!r}, document_id={self.document_id!r}, "
             f"source={self.source!r}, chunks={len(self.chunk_ids)}, "
-            f"points={len(self.points)})"
+            f"points={len(self.points)}, "
+            f"omitted_essentials={len(self.omitted_essential_points)})"
         )
+
+
+def build_knowledge_plan_id(
+    *,
+    document_id: str,
+    source: str,
+    learning_intent: LearningIntent,
+    planning_version: str,
+    point_ids,
+) -> str:
+    """Hash canonical plan identity and selected point order."""
+
+    _validate_id(document_id, "document_id")
+    if source not in {"local", "llm"}:
+        raise ValueError("plan source must be local or llm")
+    if not isinstance(learning_intent, LearningIntent):
+        raise TypeError("learning_intent must be a LearningIntent")
+    if planning_version != "v0.16":
+        raise ValueError("planning_version must be v0.16")
+    ordered_ids = _validated_ids(
+        point_ids,
+        MAX_PLAN_POINTS,
+        _SAFE_POINT_ID,
+        "point_ids",
+    )
+    counts = learning_intent.card_count
+    digest = hashlib.sha256(
+        "\x1f".join(
+            (
+                planning_version,
+                source,
+                document_id,
+                learning_intent.goal.value,
+                learning_intent.depth.value,
+                str(counts.preferred_min),
+                str(counts.preferred_max),
+                str(counts.hard_max),
+                *ordered_ids,
+            )
+        ).encode("utf-8")
+    ).hexdigest()[:16]
+    return "plan-" + digest
 
 
 @dataclass(frozen=True, repr=False)
