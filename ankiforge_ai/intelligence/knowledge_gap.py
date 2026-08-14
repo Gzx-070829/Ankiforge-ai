@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 from enum import Enum
 
 from .learning_intent import KnowledgePointPriority
-from .planning import KnowledgePlan
+from .planning import KnowledgePlan, build_knowledge_plan_id
 
 
 _SAFE_POINT_ID = re.compile(r"^point-[a-f0-9]{16}$")
@@ -57,7 +57,11 @@ class DiagnosticQuestion:
             raise ValueError("source_label must be a bounded string")
 
     def __repr__(self) -> str:
-        return f"DiagnosticQuestion(question_id={self.question_id!r}, source_label={self.source_label!r})"
+        return (
+            "DiagnosticQuestion("
+            f"question_id={self.question_id!r}, "
+            f"knowledge_point_id={self.knowledge_point_id!r})"
+        )
 
 
 @dataclass(frozen=True, repr=False)
@@ -199,9 +203,16 @@ def apply_knowledge_gap_assessment(
 
     ordered_points = tuple(item[-1] for item in sorted(adjusted, key=lambda item: item[:3]))
     reconciled = _reconcile_card_counts(ordered_points, plan.learning_intent.card_count.hard_max)
+    adjusted_plan_id = build_knowledge_plan_id(
+        document_id=plan.document_id,
+        source=plan.source,
+        learning_intent=plan.learning_intent,
+        planning_version=plan.planning_version,
+        point_ids=(point.point_id for point in reconciled),
+    )
     return KnowledgeGapAdjustment(
         original_plan=plan,
-        adjusted_plan=replace(plan, points=reconciled),
+        adjusted_plan=replace(plan, plan_id=adjusted_plan_id, points=reconciled),
         skipped_mastered_point_ids=tuple(skipped_mastered),
         assessment=assessment,
     )

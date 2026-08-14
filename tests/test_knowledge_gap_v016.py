@@ -19,6 +19,14 @@ from ankiforge_ai.intelligence.knowledge_gap import (
     knowledge_gap_status_payload,
 )
 from ankiforge_ai.intelligence.planning import KnowledgePlan, KnowledgePointPlan
+from ankiforge_ai.intelligence.planning import build_knowledge_plan_id
+from ankiforge_ai.pipeline.generation_settings import GenerationSettings
+from ankiforge_ai.ui.document_import_queue import DocumentImportWorkerResult
+from ankiforge_ai.ui.universal_document_generation_adapter import (
+    build_imported_generation_run,
+    build_imported_knowledge_plan,
+)
+from tests.test_knowledge_planner_v016 import _matrix_fixture
 
 
 def _point(index, priority=KnowledgePointPriority.ESSENTIAL, point_type="concept"):
@@ -73,6 +81,8 @@ class KnowledgeGapV016Tests(unittest.TestCase):
             self.assertIn("concept", question.prompt)
             self.assertNotIn("answer", question.prompt.casefold())
             self.assertEqual(question.source_label, "material.md")
+            self.assertNotIn(question.source_label, repr(question))
+            self.assertNotIn(question.prompt, repr(question))
 
     def test_assessment_is_status_only_and_safe(self):
         assessment = KnowledgeGapAssessment((("point-0000000000000001", KnowledgeStatus.UNCERTAIN),))
@@ -111,6 +121,35 @@ class KnowledgeGapV016Tests(unittest.TestCase):
         retained_by_id = {point.point_id: point for point in retained.adjusted_plan.points}
         self.assertEqual(retained_by_id[mastered_one].desired_card_count, 1)
 
+        expected_plan_id = build_knowledge_plan_id(
+            document_id=plan.document_id,
+            source=plan.source,
+            learning_intent=plan.learning_intent,
+            planning_version=plan.planning_version,
+            point_ids=(point.point_id for point in adjustment.adjusted_plan.points),
+        )
+        self.assertEqual(adjustment.adjusted_plan.plan_id, expected_plan_id)
+        self.assertNotEqual(adjustment.adjusted_plan.plan_id, plan.plan_id)
+        for original in plan.points:
+            adjusted = by_id[original.point_id]
+            self.assertEqual(adjusted.title, original.title)
+            self.assertEqual(adjusted.source_chunk_ids, original.source_chunk_ids)
+            self.assertEqual(adjusted.source_locations, original.source_locations)
+            self.assertIs(adjusted.coverage_status, original.coverage_status)
+
+    def test_adjustment_reconciles_actual_over_cap_desired_counts(self):
+        plan = _plan()
+        over_cap = replace(plan, points=tuple(
+            replace(point, desired_card_count=2) for point in plan.points
+        ))
+        adjustment = apply_knowledge_gap_assessment(
+            over_cap,
+            KnowledgeGapAssessment(((over_cap.points[2].point_id, KnowledgeStatus.UNCERTAIN),)),
+        )
+        counts = tuple(point.desired_card_count for point in adjustment.adjusted_plan.points)
+        self.assertEqual(counts, (2, 2, 1, 0, 0))
+        self.assertEqual(sum(counts), over_cap.learning_intent.card_count.hard_max)
+
     def test_skip_empty_and_invalid_assessments_are_safe(self):
         plan = _plan()
         skipped = apply_knowledge_gap_assessment(plan, None)
@@ -122,6 +161,43 @@ class KnowledgeGapV016Tests(unittest.TestCase):
             apply_knowledge_gap_assessment(plan, KnowledgeGapAssessment((("point-ffffffffffffffff", KnowledgeStatus.UNKNOWN),)))
         with self.assertRaises(ValueError):
             build_diagnostic_questions(plan, max_questions=6)
+        with self.assertRaises(ValueError):
+            KnowledgeGapAssessment(((plan.points[0].point_id, KnowledgeStatus.UNKNOWN),) * 2)
+        with self.assertRaises(ValueError):
+            KnowledgeGapAssessment(((plan.points[0].point_id, "unsupported"),))
+
+    def test_imported_run_forwards_statuses_only_and_rejects_out_of_plan_ids(self):
+        document, chunks, analysis = _matrix_fixture()
+        result = DocumentImportWorkerResult(
+            document=document,
+            file_type="markdown",
+            importer_name="fixture",
+            analysis=analysis,
+            chunks=chunks,
+        )
+        intent = LearningIntent(
+            LearningGoal.CORE_UNDERSTANDING, ContentDepth.STANDARD,
+            CardCountPreference(3, 5, 5),
+        )
+        plan = build_imported_knowledge_plan((result,), learning_intent=intent)
+        assessment = KnowledgeGapAssessment(((plan.points[0].point_id, KnowledgeStatus.NEEDS_REVIEW),))
+        run = build_imported_generation_run(
+            (result,), generation_settings=GenerationSettings(card_mode="auto"),
+            level="standard", request_id=1, learning_intent=intent,
+            plan_override=plan, gap_assessment=assessment,
+        )
+        self.assertEqual(
+            dict(run.settings_snapshot["gap_status_by_point_id"]),
+            {plan.points[0].point_id: "needs_review"},
+        )
+        self.assertNotIn("Grounded", repr(run.settings_snapshot))
+        with self.assertRaises(ValueError):
+            build_imported_generation_run(
+                (result,), generation_settings=GenerationSettings(card_mode="auto"),
+                level="standard", request_id=1, learning_intent=intent,
+                plan_override=plan,
+                gap_assessment=KnowledgeGapAssessment((("point-ffffffffffffffff", KnowledgeStatus.UNKNOWN),)),
+            )
 
 
 if __name__ == "__main__":
