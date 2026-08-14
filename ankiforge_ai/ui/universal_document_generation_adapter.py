@@ -389,7 +389,6 @@ class BoundedProviderGenerationAdapter:
             user_prompt=json.dumps(
                 {
                     "generation_settings": self.generation_settings.to_safe_dict(),
-                    "deck_style": self._deck_style_preference(),
                     "learning_intent": learning_intent_from_settings(
                         self.generation_settings
                     ).to_safe_dict(),
