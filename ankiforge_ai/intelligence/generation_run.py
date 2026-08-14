@@ -260,6 +260,8 @@ class GenerationRun:
             if record[0] not in known_candidate_ids
         ))
         if (
+            len(candidate_records) > MAX_RUN_CARDS
+            or
             len({record[0] for record in candidate_records}) != len(candidate_records)
             or not all(_valid_coverage_candidate(record) for record in candidate_records)
         ):

@@ -909,6 +909,7 @@ def _append_supplement_cards(
         - len(run.cards),
     )
     chunks = []
+    review_decisions = dict(run.review_decisions)
     for chunk in run.chunks:
         additions = generated_by_chunk.get(chunk.chunk_id, ())
         if chunk.state is not ChunkGenerationState.SUCCEEDED:
@@ -934,6 +935,7 @@ def _append_supplement_cards(
                 if remaining_card_slots < 1:
                     break
                 accepted_additions.append(card)
+                review_decisions[_card_value(card, "candidate_id")] = "keep"
                 remaining_card_slots -= 1
         cards = (*chunk.cards, *accepted_additions)
         chunks.append(
@@ -944,7 +946,11 @@ def _append_supplement_cards(
                 reason_code=chunk.reason_code,
             )
         )
-    return replace(run, chunks=tuple(chunks))
+    return replace(
+        run,
+        chunks=tuple(chunks),
+        review_decisions=tuple(sorted(review_decisions.items())),
+    )
 
 
 def _retain_and_replace_cards(
@@ -1007,10 +1013,9 @@ def _eligible_supplement_point_ids(
         for chunk in run.chunks
         if chunk.state is ChunkGenerationState.SUCCEEDED
     }
-    point_by_id = {
-        point.point_id: point
-        for point in (*run.plan.points, *run.plan.omitted_essential_points)
-    }
+    # Omitted records are coverage gaps, not full selected points. They cannot
+    # safely reserve a supplement call because they lack title/template detail.
+    point_by_id = {point.point_id: point for point in run.plan.points}
     return tuple(
         point_id
         for point_id in missing_point_ids

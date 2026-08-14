@@ -9,7 +9,10 @@ from ankiforge_ai.intelligence import (
 from ankiforge_ai.pipeline.generation_settings import GenerationSettings
 from ankiforge_ai.workbench.generation_lifecycle import _generation_settings_from_run
 from ankiforge_ai.workbench.generation_lifecycle import _assess_run_coverage
+from ankiforge_ai.workbench.generation_lifecycle import _append_supplement_cards, apply_coverage_supplement
 from ankiforge_ai.intelligence.planning import OmittedKnowledgePointRecord
+from ankiforge_ai.intelligence.generation_run import ChunkGenerationSnapshot, ChunkGenerationState
+from ankiforge_ai.intelligence import CallPurpose, GenerationStage, reserve_run_call, start_chunk, succeed_chunk, transition_run
 from ankiforge_ai.ui.universal_document_generation_adapter import build_imported_generation_run
 from ankiforge_ai.document import BlockKind, DocumentBlock, DocumentIR, DocumentSection
 
@@ -100,3 +103,78 @@ class Task4ReviewFixTests(unittest.TestCase):
         self.assertIs(report.point(point.point_id).status, CoverageStatus.DISCARDED)
         self.assertIs(report.point(omitted_id).status, CoverageStatus.MISSING)
         self.assertIn(omitted_id, report.missing_high_priority_point_ids)
+
+    def test_omitted_only_essential_does_not_reserve_or_call_supplement(self):
+        run = self._deep_checked_run()
+        point = run.plan.points[0]
+        omitted = OmittedKnowledgePointRecord(
+            knowledge_point_id="point-eeeeeeeeeeeeeeee", section_id=point.section_id,
+            source_chunk_ids=point.source_chunk_ids, learning_goal=point.learning_goal,
+            priority="essential", coverage_status="missing", reason_code="review_omitted",
+        )
+        run = replace(run, plan=replace(run.plan, points=(), omitted_essential_points=(omitted,)))
+        run = replace(run, coverage_report=_assess_run_coverage(run))
+        calls = []
+        result = apply_coverage_supplement(
+            run, supplement_callback=lambda *_args: calls.append("called"), continue_if_current=lambda: True,
+        )
+        self.assertEqual(calls, [])
+        self.assertEqual(result.call_budget.call_count, run.call_budget.call_count)
+
+    def test_supplement_acceptance_is_recorded_as_reviewed_keep(self):
+        run = self._deep_checked_run()
+        point = run.plan.points[0]
+        chunk_id = point.source_chunk_ids[0]
+        source = run.document_snapshot["chunk_text_by_id"][chunk_id]
+        current = _append_supplement_cards(run, {
+            chunk_id: ({
+                "candidate_id": "card-supplement", "point_id": point.point_id,
+                "section_id": point.section_id, "front": "What is the source fact?",
+                "back": source[:500], "source_excerpt": source[:200],
+            },),
+        })
+        self.assertEqual(dict(current.review_decisions)["card-supplement"], "keep")
+        self.assertIs(_assess_run_coverage(current).point(point.point_id).status, CoverageStatus.COVERED)
+
+    def test_coverage_candidate_history_rejects_a_merged_97th_record(self):
+        run = self._deep_checked_run()
+        records = tuple(
+            (f"card-{index}", "point-0000000000000001", "section") for index in range(96)
+        )
+        card = {"candidate_id": "card-extra", "point_id": "point-0000000000000001", "section_id": "section"}
+        chunks = (ChunkGenerationSnapshot(run.chunks[0].chunk_id, ChunkGenerationState.SUCCEEDED, (card,)),)
+        with self.assertRaisesRegex(ValueError, "coverage_candidates"):
+            replace(run, chunks=chunks, coverage_candidates=records)
+
+    def test_run_context_rejects_literal_deck_prose_ids_and_unbounded_documents(self):
+        intent = LearningIntent()
+        for value in ("note-123", "card-456", "old card body", "diagnostic answer", "private source prose"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                build_safe_run_settings_snapshot(
+                    generation_settings={}, learning_intent=intent,
+                    intelligence_level=IntelligenceLevel.STANDARD, document_count=1,
+                    deck_style_payload={"field_names": (value,)},
+                )
+        with self.assertRaises(ValueError):
+            build_safe_run_settings_snapshot(
+                generation_settings={}, learning_intent=intent,
+                intelligence_level=IntelligenceLevel.STANDARD, document_count=4,
+            )
+
+    @staticmethod
+    def _deep_checked_run():
+        from tests.test_universal_document_ui_contract import UniversalDocumentUIContractTests
+        run = build_imported_generation_run(
+            (UniversalDocumentUIContractTests.make_worker_result(),),
+            generation_settings=GenerationSettings(), level=IntelligenceLevel.DEEP, request_id=93,
+        )
+        run = transition_run(run, GenerationStage.PLANNING)
+        run = reserve_run_call(run, CallPurpose.PLANNER)
+        run = transition_run(run, GenerationStage.GENERATING)
+        run = reserve_run_call(run, CallPurpose.GENERATE)
+        for chunk in run.chunks:
+            run = succeed_chunk(start_chunk(run, chunk.chunk_id), chunk.chunk_id, ())
+        return transition_run(
+            transition_run(run, GenerationStage.REVIEWING),
+            GenerationStage.CHECKING_COVERAGE,
+        )
