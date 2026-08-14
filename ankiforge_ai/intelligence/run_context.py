@@ -13,6 +13,7 @@ from .models import IntelligenceLevel
 from ..document.limits import MAX_FILES_PER_BATCH
 from ..pipeline.generation_settings import GenerationSettings
 from .deck_style import DeckStyleProfile
+from .deck_style import DECK_STYLE_PREFERENCE_ROLE
 
 _GENERATION_SETTING_KEYS = frozenset({
     "card_mode", "card_count", "answer_length", "language", "learning_goal",
@@ -22,6 +23,8 @@ _DECK_STYLE_KEYS = frozenset({
     "enabled", "sampled_note_count", "field_names", "front_length_range",
     "back_length_range", "bullet_ratio", "html_ratio", "common_layout_patterns",
     "common_tags", "preferred_template_hints", "examples_included",
+    "median_front_length", "median_back_length", "question_style_patterns",
+    "answer_density_band", "language_tendency_band",
 })
 _SAFE_POINT_ID = re.compile(r"^point-[a-f0-9]{16}$")
 _SAFE_STATUS = frozenset({"planned", "generated", "covered", "partially_covered", "missing", "discarded", "blocked"})
@@ -52,8 +55,16 @@ def build_safe_run_settings_snapshot(*, generation_settings: Mapping[str, object
 def _safe_deck_style(payload):
     if payload is None: return {"enabled": False}
     if not isinstance(payload, Mapping): raise TypeError("deck_style_payload must be a mapping")
-    # Provider payloads can be passed directly; a legacy aggregate wrapper is tolerated.
-    if set(payload) - ({"aggregate"} if "aggregate" in payload else _DECK_STYLE_KEYS):
+    # Provider payloads can be passed directly; aggregate wrappers are exact.
+    if "aggregate" in payload:
+        if set(payload) not in ({"aggregate"}, {"role", "aggregate"}):
+            raise ValueError("deck_style payload contains unsupported fields")
+        if (
+            "role" in payload
+            and payload["role"] != DECK_STYLE_PREFERENCE_ROLE
+        ):
+            raise ValueError("deck_style role is unsupported")
+    elif set(payload) - _DECK_STYLE_KEYS:
         raise ValueError("deck_style payload contains unsupported fields")
     source = payload.get("aggregate", payload)
     if not isinstance(source, Mapping): raise ValueError("deck_style aggregate must be a mapping")
@@ -71,7 +82,10 @@ def _safe_deck_style(payload):
             profile = DeckStyleProfile(**values)
     except (TypeError, ValueError):
         raise ValueError("deck_style payload must contain only bounded aggregates")
-    return profile.to_provider_payload()
+    return {
+        **profile.to_provider_payload(),
+        "role": DECK_STYLE_PREFERENCE_ROLE,
+    }
 
 
 def _safe_gaps(gaps):

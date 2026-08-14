@@ -17,6 +17,8 @@ from ..intelligence import (
     KnowledgePlan,
     KnowledgePointPriority,
     LearningIntent,
+    DECK_STYLE_PREFERENCE_ROLE,
+    DeckStyleProfile,
     create_generation_run,
     build_safe_run_settings_snapshot,
     learning_intent_from_settings,
@@ -128,6 +130,7 @@ class BoundedProviderGenerationAdapter:
         repr=False,
         compare=False,
     )
+    deck_style_profile: DeckStyleProfile = DeckStyleProfile()
 
     def __post_init__(self) -> None:
         if not isinstance(
@@ -137,6 +140,8 @@ class BoundedProviderGenerationAdapter:
             raise TypeError("runtime_settings must be provider runtime settings")
         if not isinstance(self.generation_settings, GenerationSettings):
             raise TypeError("generation_settings must be GenerationSettings")
+        if not isinstance(self.deck_style_profile, DeckStyleProfile):
+            raise TypeError("deck_style_profile must be a DeckStyleProfile")
         if not callable(self.provider_client_factory):
             raise TypeError("provider_client_factory must be callable")
 
@@ -184,6 +189,7 @@ class BoundedProviderGenerationAdapter:
             user_prompt=json.dumps(
                 {
                     "generation_settings": self.generation_settings.to_safe_dict(),
+                    "deck_style": self._deck_style_preference(),
                     "learning_intent": plan.learning_intent.to_safe_dict(),
                     "schema": {
                         "cards": [
@@ -244,6 +250,7 @@ class BoundedProviderGenerationAdapter:
                         "generation_settings": (
                             self.generation_settings.to_safe_dict()
                         ),
+                        "deck_style": self._deck_style_preference(),
                         "learning_intent": plan.learning_intent.to_safe_dict(),
                         "schema": {"point_ids": ["point-id"]},
                         "points": [
@@ -319,6 +326,7 @@ class BoundedProviderGenerationAdapter:
                         "generation_settings": (
                             self.generation_settings.to_safe_dict()
                         ),
+                        "deck_style": self._deck_style_preference(),
                         "learning_intent": plan.learning_intent.to_safe_dict(),
                         "schema": {
                             "decisions": [
@@ -380,6 +388,7 @@ class BoundedProviderGenerationAdapter:
             user_prompt=json.dumps(
                 {
                     "generation_settings": self.generation_settings.to_safe_dict(),
+                    "deck_style": self._deck_style_preference(),
                     "learning_intent": learning_intent_from_settings(
                         self.generation_settings
                     ).to_safe_dict(),
@@ -448,6 +457,7 @@ class BoundedProviderGenerationAdapter:
             user_prompt=json.dumps(
                 {
                     "generation_settings": self.generation_settings.to_safe_dict(),
+                    "deck_style": self._deck_style_preference(),
                     "learning_intent": plan.learning_intent.to_safe_dict(),
                     "schema": {
                         "cards": [
@@ -539,6 +549,12 @@ class BoundedProviderGenerationAdapter:
             **kwargs,
         )
 
+    def _deck_style_preference(self) -> dict:
+        return {
+            "role": DECK_STYLE_PREFERENCE_ROLE,
+            "aggregate": self.deck_style_profile.to_provider_payload(),
+        }
+
     def __repr__(self) -> str:
         return (
             "BoundedProviderGenerationAdapter("
@@ -555,9 +571,12 @@ def build_imported_generation_run(
     request_id: int,
     learning_intent: LearningIntent | None = None,
     plan_override: KnowledgePlan | None = None,
+    deck_style_profile: DeckStyleProfile = DeckStyleProfile(),
 ) -> GenerationRun:
     if not isinstance(generation_settings, GenerationSettings):
         raise TypeError("generation_settings must be GenerationSettings")
+    if not isinstance(deck_style_profile, DeckStyleProfile):
+        raise TypeError("deck_style_profile must be a DeckStyleProfile")
     try:
         normalized_level = IntelligenceLevel(level)
     except (TypeError, ValueError):
@@ -603,6 +622,7 @@ def build_imported_generation_run(
             learning_intent=resolved_intent,
             intelligence_level=normalized_level,
             document_count=len(selected),
+            deck_style_payload=deck_style_profile.to_provider_payload(),
         ),
         level=normalized_level,
         chunk_ids=plan.chunk_ids,

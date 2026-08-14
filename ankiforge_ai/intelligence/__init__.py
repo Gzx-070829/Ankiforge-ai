@@ -22,6 +22,7 @@ from .critic import (
     repair_and_revalidate,
 )
 from .deck_style import (
+    DECK_STYLE_PREFERENCE_ROLE,
     DEFAULT_DECK_STYLE_MAX_NOTES,
     REAL_DECK_STYLE_SAMPLING_ENABLED,
     DeckStyleProfile,
@@ -110,6 +111,7 @@ __all__ = [
     "CriticAction",
     "CriticDecision",
     "DEFAULT_DECK_STYLE_MAX_NOTES",
+    "DECK_STYLE_PREFERENCE_ROLE",
     "DeckStyleProfile",
     "DeckStyleQuery",
     "DeduplicationResult",

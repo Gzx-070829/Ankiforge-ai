@@ -18,6 +18,10 @@ from ..pipeline.generation_settings import (
     coerce_generation_settings,
 )
 from ..pipeline.prompt_profile import build_prompt_profile
+from ..intelligence.deck_style import (
+    DECK_STYLE_PREFERENCE_ROLE,
+    DeckStyleProfile,
+)
 from ..pipeline.openai_compatible_http_transport import (
     OpenAICompatibleHTTPTransport,
 )
@@ -256,9 +260,12 @@ class BeginnerAICardDraftGenerator:
         max_cards: Optional[int] = None,
         generation_settings: Optional[GenerationSettings] = None,
         endpoint_confirmation_key: Optional[str] = None,
+        deck_style_profile: DeckStyleProfile = DeckStyleProfile(),
     ) -> BeginnerAICardDraftGenerationResult:
         if not isinstance(settings, BeginnerAIProviderRuntimeSettings):
             raise ValueError("settings must be BeginnerAIProviderRuntimeSettings.")
+        if not isinstance(deck_style_profile, DeckStyleProfile):
+            raise TypeError("deck_style_profile must be a DeckStyleProfile")
         if not isinstance(material_text, str) or not material_text.strip():
             return _failure(BeginnerAIGenerationState.EMPTY_CARDS)
         try:
@@ -302,6 +309,7 @@ class BeginnerAICardDraftGenerator:
                     material_text,
                     resolved_max_cards,
                     resolved_generation_settings,
+                    deck_style_profile,
                 ),
                 timeout_seconds=settings.timeout_seconds,
             )
@@ -394,6 +402,7 @@ def _build_payload(
     material_text: str,
     max_cards: Optional[int] = None,
     settings: Optional[GenerationSettings] = None,
+    deck_style_profile: DeckStyleProfile = DeckStyleProfile(),
 ) -> dict:
     validate_ai_material_text(material_text)
     generation_settings = coerce_generation_settings(settings)
@@ -402,7 +411,16 @@ def _build_payload(
         if max_cards is None
         else max_cards
     )
-    profile = build_prompt_profile(generation_settings)
+    if not isinstance(deck_style_profile, DeckStyleProfile):
+        raise TypeError("deck_style_profile must be a DeckStyleProfile")
+    profile = build_prompt_profile(
+        generation_settings,
+        deck_style_profile=deck_style_profile,
+    )
+    style_preference = {
+        "role": DECK_STYLE_PREFERENCE_ROLE,
+        "aggregate": deck_style_profile.to_provider_payload(),
+    }
     return {
         "model": runtime_settings.model,
         "messages": [
@@ -416,6 +434,8 @@ def _build_payload(
                     )
                     + "\n\n"
                     + profile.as_prompt_text()
+                    + "\nDeck style preference: "
+                    + json.dumps(style_preference, ensure_ascii=False)
                 ),
             },
         ],

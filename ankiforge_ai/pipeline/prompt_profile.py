@@ -18,6 +18,7 @@ from ..intelligence.learning_intent import learning_intent_from_settings
 from ..intelligence.intent_recommender import (
     answer_detail_for_intent, critic_expectations_for_intent,
 )
+from ..intelligence.deck_style import DeckStyleProfile
 
 
 @dataclass(frozen=True, repr=False)
@@ -63,7 +64,10 @@ class PromptProfile:
 def build_prompt_profile(
     settings: Optional[GenerationSettings] = None,
     template_id: Optional[str] = None,
+    deck_style_profile: DeckStyleProfile = DeckStyleProfile(),
 ) -> PromptProfile:
+    if not isinstance(deck_style_profile, DeckStyleProfile):
+        raise TypeError("deck_style_profile must be a DeckStyleProfile")
     resolved = coerce_generation_settings(settings)
     mode = get_card_mode_profile(resolved.card_mode)
     template = (
@@ -81,6 +85,10 @@ def build_prompt_profile(
         if resolved.answer_length == "short"
         else "Keep the answer concise but allow a few short sentences or bullet points."
     )
+    answer_guidance = _style_answer_guidance(
+        answer_guidance,
+        deck_style_profile,
+    )
     language_guidance = {
         "auto": "Preserve the material's language unless a faithful answer requires otherwise.",
         "zh": "Write the cards in Simplified Chinese.",
@@ -97,6 +105,7 @@ def build_prompt_profile(
             f"Back: {template.back_guidance} "
             f"Ideal front shape: {template.ideal_front_shape}. "
             f"Ideal back shape: {template.ideal_back_shape}."
+            + _style_template_guidance(deck_style_profile)
         ),
         answer_guidance=answer_guidance,
         language_guidance=language_guidance,
@@ -107,6 +116,7 @@ def build_prompt_profile(
             "Do not combine multiple questions or knowledge points in one card.",
             "Do not use filler such as 'according to the material'.",
             "Do not invent facts beyond the supplied material.",
+            "source_grounded: Treat supplied material as the only factual source.",
             "When uncertain, generate fewer and more conservative cards.",
             "Do not leave markdown table residue or formatting artifacts.",
             "Do not output prompt text, template instructions, or explanations.",
@@ -116,3 +126,32 @@ def build_prompt_profile(
         answer_detail=answer_detail_for_intent(intent),
         critic_expectations=critic_expectations_for_intent(intent),
     )
+
+
+def _style_answer_guidance(base: str, profile: DeckStyleProfile) -> str:
+    if not profile.enabled:
+        return base
+    if profile.answer_density_band == "concise":
+        return base + " Deck style preference: favor a concise answer target."
+    if profile.answer_density_band == "balanced":
+        return base + " Deck style preference: allow balanced bounded detail."
+    if profile.answer_density_band == "detailed":
+        return base + " Deck style preference: allow richer bounded detail."
+    return base
+
+
+def _style_template_guidance(profile: DeckStyleProfile) -> str:
+    if not profile.enabled:
+        return ""
+    preferences = []
+    if "direct_question" in profile.question_style_patterns:
+        preferences.append("prefer a direct-question front when compatible")
+    elif "completion_prompt" in profile.question_style_patterns:
+        preferences.append("prefer a completion-shaped front when compatible")
+    elif "term_prompt" in profile.question_style_patterns:
+        preferences.append("prefer a term-prompt front when compatible")
+    if profile.bullet_ratio >= 0.5:
+        preferences.append("prefer short bullets for multi-part answers")
+    if not preferences:
+        return ""
+    return " Deck style preferences: " + "; ".join(preferences) + "."

@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 from ..pipeline.generation_settings import GenerationSettings
+from ..intelligence.deck_style import DeckStyleProfile
 from .beginner_ai_card_drafts import (
     BeginnerAICardDraftGenerator,
     BeginnerAIProviderRuntimeSettings,
@@ -19,6 +20,7 @@ class GenerationRequestSnapshot:
     runtime_settings: BeginnerAIProviderRuntimeSettings = field(repr=False)
     generation_settings: GenerationSettings
     endpoint_confirmation_key: Optional[str] = field(default=None, repr=False)
+    deck_style_profile: DeckStyleProfile = DeckStyleProfile()
 
 
 @dataclass(frozen=True)
@@ -68,6 +70,7 @@ class GenerationTaskController:
         generation_settings: GenerationSettings,
         on_complete: Callable[[GenerationTaskCompletion], None],
         endpoint_confirmation_key: Optional[str] = None,
+        deck_style_profile: DeckStyleProfile = DeckStyleProfile(),
     ):
         if not self._alive or self._running:
             return None
@@ -75,6 +78,8 @@ class GenerationTaskController:
             raise TypeError("runtime_settings must be provider runtime settings")
         if not isinstance(generation_settings, GenerationSettings):
             raise TypeError("generation_settings must be GenerationSettings")
+        if not isinstance(deck_style_profile, DeckStyleProfile):
+            raise TypeError("deck_style_profile must be a DeckStyleProfile")
         if not isinstance(material_text, str):
             raise TypeError("material_text must be a string")
         if not callable(on_complete):
@@ -87,6 +92,7 @@ class GenerationTaskController:
             material_text=material_text,
             runtime_settings=runtime_settings,
             generation_settings=generation_settings,
+            deck_style_profile=deck_style_profile,
             endpoint_confirmation_key=endpoint_confirmation_key,
         )
         self._current_request_id = request_id
@@ -99,6 +105,7 @@ class GenerationTaskController:
                 settings=snapshot.runtime_settings,
                 material_text=snapshot.material_text,
                 generation_settings=snapshot.generation_settings,
+                deck_style_profile=snapshot.deck_style_profile,
                 endpoint_confirmation_key=snapshot.endpoint_confirmation_key,
             )
 
