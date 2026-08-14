@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from ..document import BlockKind
 from ..pipeline.generation_settings import selectable_card_mode_profiles
-from .learning_intent import LearningGoal, LearningIntent
+from .learning_intent import ContentDepth, LearningGoal, LearningIntent
 from .models import DocumentAnalysis, TemplateRoute
 
 
@@ -89,6 +89,11 @@ def _auto_mode(analysis, point_type, block_kinds, intent, style_hints):
         return "exam", "intent.exam_review", max(0.75, analysis.confidence)
     if intent is not None and intent.goal is LearningGoal.DEEP_UNDERSTANDING:
         return "concept", "intent.deep_understanding", max(0.75, analysis.confidence)
+    if intent is not None and intent.goal is LearningGoal.SYSTEMATIC_LEARNING:
+        if intent.depth is ContentDepth.CORE:
+            return "quick_review", "intent.systematic.core", max(0.7, analysis.confidence)
+        if intent.depth is ContentDepth.DETAILED:
+            return "concept", "intent.systematic.detailed", max(0.7, analysis.confidence)
     for matches, mode, reason in (
         (analysis.has_code, "code_understanding", "auto.code"),
         (analysis.has_tables, "table_relationship", "auto.table"),

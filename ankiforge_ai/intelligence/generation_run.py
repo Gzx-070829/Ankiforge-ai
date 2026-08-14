@@ -121,6 +121,9 @@ class GenerationRun:
     coverage_report: object = None
     deduplication_result: object = None
     error_code: Optional[str] = None
+    coverage_candidates: tuple[tuple[str, str, str], ...] = ()
+    review_decisions: tuple[tuple[str, str], ...] = ()
+    blocked_candidate_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         _validate_id(self.run_id, "run_id")
@@ -244,6 +247,43 @@ class GenerationRun:
             "retry_dispatch_call_counts",
             tuple(normalized_dispatch_counts),
         )
+        candidate_records = _bounded_tuple(
+            self.coverage_candidates, MAX_RUN_CARDS, "coverage_candidates"
+        )
+        observed_records = tuple(
+            record for chunk in chunks for card in chunk.cards
+            if (record := _coverage_candidate_record(card)) is not None
+        )
+        known_candidate_ids = {record[0] for record in candidate_records}
+        candidate_records = (*candidate_records, *(
+            record for record in observed_records
+            if record[0] not in known_candidate_ids
+        ))
+        if (
+            len({record[0] for record in candidate_records}) != len(candidate_records)
+            or not all(_valid_coverage_candidate(record) for record in candidate_records)
+        ):
+            raise ValueError("coverage_candidates must contain unique safe candidate records")
+        decisions = _bounded_tuple(self.review_decisions, MAX_RUN_CARDS, "review_decisions")
+        if (
+            len({item[0] for item in decisions}) != len(decisions)
+            or not all(
+                isinstance(item, tuple) and len(item) == 2
+                and item[0] in {record[0] for record in candidate_records}
+                and item[1] in {"keep", "discard"}
+                for item in decisions
+            )
+        ):
+            raise ValueError("review_decisions must contain safe candidate decisions")
+        blocked = _bounded_tuple(self.blocked_candidate_ids, MAX_RUN_CARDS, "blocked_candidate_ids")
+        if (
+            len(set(blocked)) != len(blocked)
+            or not all(item in {record[0] for record in candidate_records} for item in blocked)
+        ):
+            raise ValueError("blocked_candidate_ids must reference coverage candidates")
+        object.__setattr__(self, "coverage_candidates", candidate_records)
+        object.__setattr__(self, "review_decisions", decisions)
+        object.__setattr__(self, "blocked_candidate_ids", blocked)
 
     @property
     def cards(self) -> tuple[object, ...]:
@@ -649,6 +689,25 @@ def _validate_run_coherence(
         for reservation in call_budget.reservations
     ):
         raise ValueError("call reservation is incoherent with the run stage")
+
+
+def _coverage_candidate_record(card: object):
+    if not isinstance(card, Mapping):
+        return None
+    candidate_id, point_id, section_id = (
+        card.get("candidate_id"), card.get("point_id"), card.get("section_id")
+    )
+    record = (candidate_id, point_id, section_id)
+    return record if _valid_coverage_candidate(record) else None
+
+
+def _valid_coverage_candidate(record) -> bool:
+    return (
+        isinstance(record, tuple) and len(record) == 3
+        and isinstance(record[0], str) and _SAFE_ID.fullmatch(record[0])
+        and isinstance(record[1], str) and _SAFE_POINT_ID.fullmatch(record[1])
+        and isinstance(record[2], str) and _SAFE_ID.fullmatch(record[2])
+    )
 
 
 def _bounded_tuple(value, limit: int, name: str) -> tuple:

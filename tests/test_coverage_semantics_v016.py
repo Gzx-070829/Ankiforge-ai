@@ -45,4 +45,3 @@ class CoverageSemanticsV016Tests(unittest.TestCase):
         )
         summary = next(item for item in report.priority_summaries if item.priority.value == "essential")
         self.assertEqual((summary.planned, summary.generated, summary.reviewed_kept, summary.reviewed_discarded, summary.missing), (2, 2, 1, 1, 0))
-

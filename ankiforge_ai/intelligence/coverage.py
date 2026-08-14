@@ -155,12 +155,14 @@ def _result_for(record, candidates, decisions, blocked, reviewed):
     generated, blocked_count = len(candidates), sum(item in blocked for item in candidates)
     kept = sum(decisions.get(item) == "keep" for item in candidates)
     discarded = sum(decisions.get(item) == "discard" for item in candidates)
+    undecided = any(item not in blocked and decisions.get(item) is None for item in candidates)
     if not generated: status = CoverageStatus.MISSING
-    elif blocked_count == generated: status = CoverageStatus.BLOCKED
-    elif not reviewed: status = CoverageStatus.GENERATED
+    elif not reviewed: status = CoverageStatus.BLOCKED if blocked_count == generated else CoverageStatus.GENERATED
     elif kept >= desired and desired > 0: status = CoverageStatus.COVERED
     elif kept > 0: status = CoverageStatus.PARTIALLY_COVERED
+    elif undecided: status = CoverageStatus.GENERATED
     elif discarded: status = CoverageStatus.DISCARDED
+    elif blocked_count == generated: status = CoverageStatus.BLOCKED
     else: status = CoverageStatus.GENERATED
     return PointCoverageResult(point_id, priority, desired, generated, kept, discarded, status)
 

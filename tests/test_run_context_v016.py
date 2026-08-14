@@ -24,4 +24,3 @@ class RunContextV016Tests(unittest.TestCase):
         self.assertNotIn("diagnostic_answer", repr(snapshot).casefold())
         with self.assertRaises(TypeError):
             snapshot["card_mode"] = "exam"
-

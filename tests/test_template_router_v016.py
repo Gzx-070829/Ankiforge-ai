@@ -47,4 +47,3 @@ class TemplateRouterV016Tests(unittest.TestCase):
         self.assertEqual(route_template(analysis, learning_intent=exam).template_id, "exam")
         self.assertEqual(route_template(analysis, point_type="process", learning_intent=deep).template_id, "process_steps")
         self.assertEqual(route_template(analysis, point_type="code", learning_intent=exam).template_id, "code_understanding")
-

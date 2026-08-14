@@ -682,6 +682,8 @@ def _apply_critic_decisions(
     cards = run.cards
     per_candidate = _critic_output_by_candidate(cards, critic_output)
     accepted_ids = set()
+    review_decisions = {}
+    blocked_candidate_ids = set()
     for chunk in run.chunks:
         if chunk.state is not ChunkGenerationState.SUCCEEDED:
             continue
@@ -711,7 +713,15 @@ def _apply_critic_decisions(
                     )
             if decision.action in {CriticAction.PASS, CriticAction.FLAG}:
                 accepted_ids.add(candidate_id)
-    return _retain_candidate_ids(run, accepted_ids)
+                review_decisions[candidate_id] = "keep"
+            elif decision.action is CriticAction.REJECT:
+                review_decisions[candidate_id] = "discard"
+            else:
+                blocked_candidate_ids.add(candidate_id)
+    return _retain_candidate_ids(
+        run, accepted_ids, review_decisions=review_decisions,
+        blocked_candidate_ids=blocked_candidate_ids,
+    )
 
 
 def _apply_review_and_repairs(
@@ -725,6 +735,8 @@ def _apply_review_and_repairs(
     cards = run.cards
     per_candidate = _critic_output_by_candidate(cards, critic_output)
     accepted_ids = set()
+    review_decisions = {}
+    blocked_candidate_ids = set()
     repair_items = []
     for chunk in run.chunks:
         if chunk.state is not ChunkGenerationState.SUCCEEDED:
@@ -755,6 +767,9 @@ def _apply_review_and_repairs(
                     )
             if decision.action in {CriticAction.PASS, CriticAction.FLAG}:
                 accepted_ids.add(candidate_id)
+                review_decisions[candidate_id] = "keep"
+            elif decision.action is CriticAction.REJECT:
+                review_decisions[candidate_id] = "discard"
             elif (
                 decision.action is CriticAction.REPAIR
                 and callable(repair_callback)
@@ -769,14 +784,20 @@ def _apply_review_and_repairs(
                         _generation_settings_for_card(run, card),
                     )
                 )
+            else:
+                blocked_candidate_ids.add(candidate_id)
     if not repair_items:
-        return _retain_candidate_ids(run, accepted_ids)
+        return _retain_candidate_ids(
+            run, accepted_ids, review_decisions=review_decisions,
+            blocked_candidate_ids=blocked_candidate_ids,
+        )
     if run.level is IntelligenceLevel.STANDARD:
         repair_items = repair_items[:1]
     current = transition_run(run, GenerationStage.REPAIRING)
     _emit_worker_progress(progress_callback, current)
     replacements = {}
     for card, point_id, source_text, generation_settings in repair_items:
+        candidate_id = _card_value(card, "candidate_id")
         if not continue_if_current():
             raise _LifecycleSuperseded(current)
         if point_id in current.repaired_point_ids:
@@ -794,6 +815,7 @@ def _apply_review_and_repairs(
                 learning_intent=_learning_intent_for_run(current),
             )
         except Exception:
+            blocked_candidate_ids.add(candidate_id)
             continue
         current = result.run
         if not continue_if_current():
@@ -801,11 +823,19 @@ def _apply_review_and_repairs(
         if result.accepted:
             candidate_id = _card_value(result.card, "candidate_id")
             accepted_ids.add(candidate_id)
+            review_decisions[candidate_id] = "keep"
             replacements[candidate_id] = result.card
+        else:
+            blocked_candidate_ids.add(candidate_id)
     current = _retain_and_replace_cards(
         current,
         accepted_ids,
         replacements,
+    )
+    current = replace(
+        current,
+        review_decisions=tuple(sorted(review_decisions.items())),
+        blocked_candidate_ids=tuple(sorted(blocked_candidate_ids)),
     )
     return transition_run(current, GenerationStage.REVIEWING)
 
@@ -978,7 +1008,8 @@ def _eligible_supplement_point_ids(
         if chunk.state is ChunkGenerationState.SUCCEEDED
     }
     point_by_id = {
-        point.point_id: point for point in run.plan.points
+        point.point_id: point
+        for point in (*run.plan.points, *run.plan.omitted_essential_points)
     }
     return tuple(
         point_id
@@ -1017,6 +1048,10 @@ def _generation_settings_for_card(
 
 def _generation_settings_from_run(run: GenerationRun) -> GenerationSettings:
     snapshot = run.settings_snapshot
+    if isinstance(snapshot, Mapping) and isinstance(
+        snapshot.get("generation_settings"), Mapping
+    ):
+        snapshot = snapshot["generation_settings"]
     values = {}
     defaults = GenerationSettings()
     for name in (
@@ -1083,6 +1118,9 @@ def _source_text_for_chunk(run: GenerationRun, chunk_id: str) -> str:
 def _retain_candidate_ids(
     run: GenerationRun,
     candidate_ids: set,
+    *,
+    review_decisions: Mapping[str, str] | None = None,
+    blocked_candidate_ids: set | None = None,
 ) -> GenerationRun:
     chunks = tuple(
         ChunkGenerationSnapshot(
@@ -1099,7 +1137,12 @@ def _retain_candidate_ids(
         else chunk
         for chunk in run.chunks
     )
-    return replace(run, chunks=chunks)
+    updates = {"chunks": chunks}
+    if review_decisions is not None:
+        updates["review_decisions"] = tuple(sorted(review_decisions.items()))
+    if blocked_candidate_ids is not None:
+        updates["blocked_candidate_ids"] = tuple(sorted(blocked_candidate_ids))
+    return replace(run, **updates)
 
 
 def _assess_run_coverage(run: GenerationRun) -> CoverageReport:
@@ -1108,17 +1151,21 @@ def _assess_run_coverage(run: GenerationRun) -> CoverageReport:
     if (
         not isinstance(plan, KnowledgePlan)
         or plan.document_id != run.document_id
-        or not plan.points
+        or not (plan.points or plan.omitted_essential_points)
         or plan.chunk_ids != run_chunk_ids
     ):
         raise _CoverageSourceUnavailable("coverage source is unavailable")
-    section_ids = tuple(
-        dict.fromkeys(point.section_id for point in plan.points)
-    )
+    coverage_points = (*plan.points, *plan.omitted_essential_points)
+    section_ids = tuple(dict.fromkeys(point.section_id for point in coverage_points))
     return assess_generation_coverage(
-        plan.points,
-        run.cards,
+        coverage_points,
+        tuple(
+            {"candidate_id": candidate_id, "point_id": point_id, "section_id": section_id}
+            for candidate_id, point_id, section_id in run.coverage_candidates
+        ),
         section_ids=section_ids,
+        review_decisions=dict(run.review_decisions),
+        blocked_candidate_ids=run.blocked_candidate_ids,
     )
 
 
