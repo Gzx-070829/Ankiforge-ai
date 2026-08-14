@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, replace
 from itertools import islice
 from typing import Mapping, Optional
@@ -103,6 +104,18 @@ def execute_generation_lifecycle(
 ) -> GenerationLifecycleResult:
     current = transition_run(run, GenerationStage.PLANNING)
     _emit_worker_progress(progress_callback, current)
+    if _generation_plan_has_zero_quota(current):
+        if not continue_if_current():
+            return GenerationLifecycleResult(
+                supersede_run(current),
+                "request_superseded",
+            )
+        return GenerationLifecycleResult(
+            _complete_zero_quota_run(
+                current,
+                progress_callback=progress_callback,
+            )
+        )
     if (
         planner_callback is not None
         and current.level in {IntelligenceLevel.STANDARD, IntelligenceLevel.DEEP}
@@ -273,6 +286,41 @@ def execute_generation_lifecycle(
     current = complete_run(current)
     _emit_worker_progress(progress_callback, current)
     return GenerationLifecycleResult(current)
+
+
+def _generation_plan_has_zero_quota(run: GenerationRun) -> bool:
+    plan = run.plan
+    return (
+        isinstance(plan, KnowledgePlan)
+        and bool(plan.points)
+        and all(point.desired_card_count == 0 for point in plan.points)
+    )
+
+
+def _complete_zero_quota_run(
+    run: GenerationRun,
+    *,
+    progress_callback,
+) -> GenerationRun:
+    current = transition_run(run, GenerationStage.GENERATING)
+    _emit_worker_progress(progress_callback, current)
+    for chunk in current.chunks:
+        current = start_chunk(current, chunk.chunk_id)
+        current = succeed_chunk(current, chunk.chunk_id, ())
+    current = transition_run(current, GenerationStage.REVIEWING)
+    _emit_worker_progress(progress_callback, current)
+    current = transition_run(current, GenerationStage.CHECKING_COVERAGE)
+    _emit_worker_progress(progress_callback, current)
+    current = replace(
+        current,
+        coverage_report=_assess_run_coverage(current),
+        deduplication_result=deduplicate_cards(()),
+    )
+    current = transition_run(current, GenerationStage.DEDUPLICATING)
+    _emit_worker_progress(progress_callback, current)
+    current = complete_run(current)
+    _emit_worker_progress(progress_callback, current)
+    return current
 
 
 class _GenerationDispatchFailed(RuntimeError):
@@ -1016,10 +1064,15 @@ def _eligible_supplement_point_ids(
     # Omitted records are coverage gaps, not full selected points. They cannot
     # safely reserve a supplement call because they lack title/template detail.
     point_by_id = {point.point_id: point for point in run.plan.points}
+    generated_by_point = Counter(
+        _card_value(card, "point_id") for card in run.cards
+    )
     return tuple(
         point_id
         for point_id in missing_point_ids
         if point_id in point_by_id
+        and generated_by_point[point_id]
+        < point_by_id[point_id].desired_card_count
         and bool(
             set(point_by_id[point_id].source_chunk_ids)
             & succeeded_chunk_ids

@@ -546,6 +546,422 @@ class V016GenerationIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(base_plan, original_snapshot)
 
+    def test_standard_and_deep_planner_payload_excludes_zero_quota_points(self):
+        from ankiforge_ai.intelligence import (
+            IntelligenceLevel,
+            learning_intent_from_settings,
+        )
+        from ankiforge_ai.pipeline.generation_settings import GenerationSettings
+        from ankiforge_ai.ui.beginner_ai_card_drafts import (
+            BeginnerAIProviderRuntimeSettings,
+        )
+        from ankiforge_ai.ui.universal_document_generation_adapter import (
+            BoundedProviderGenerationAdapter,
+            build_imported_generation_run,
+            build_imported_knowledge_plan,
+        )
+        from ankiforge_ai.workbench.generation_lifecycle import (
+            execute_generation_lifecycle,
+        )
+
+        result = self._worker_result()
+        settings = GenerationSettings(card_mode="auto", card_count="fewer")
+        intent = learning_intent_from_settings(settings)
+        local_plan = build_imported_knowledge_plan(
+            (result,),
+            learning_intent=intent,
+        )
+        desired_counts = (0, 2, 1)
+        adjusted_plan = replace(
+            local_plan,
+            points=tuple(
+                replace(
+                    point,
+                    desired_card_count=(
+                        desired_counts[index] if index < 3 else 0
+                    ),
+                )
+                for index, point in enumerate(local_plan.points)
+            ),
+        )
+        expected = {
+            point.point_id: point.desired_card_count
+            for point in adjusted_plan.points
+            if point.desired_card_count > 0
+        }
+        zero_ids = {
+            point.point_id
+            for point in adjusted_plan.points
+            if point.desired_card_count == 0
+        }
+        runtime = BeginnerAIProviderRuntimeSettings(
+            provider_name="Fake",
+            base_url="https://provider.invalid/v1",
+            model="fake-model",
+            api_key="session-secret",
+        )
+
+        for request_id, level in enumerate(
+            (IntelligenceLevel.STANDARD, IntelligenceLevel.DEEP),
+            start=20,
+        ):
+            with self.subTest(level=level.value):
+                provider_calls = []
+
+                class FakeProvider:
+                    def complete_json(self, **kwargs):
+                        request = json.loads(kwargs["user_prompt"])
+                        provider_calls.append((kwargs["purpose"], request))
+                        if kwargs["purpose"] == "planner":
+                            requested_ids = [
+                                point["point_id"]
+                                for point in request["points"]
+                            ]
+                            return {
+                                "point_ids": (
+                                    [next(iter(zero_ids)), *requested_ids]
+                                    if level is IntelligenceLevel.DEEP
+                                    else requested_ids
+                                )
+                            }
+                        if kwargs["purpose"] == "generate":
+                            return {"cards": []}
+                        raise AssertionError(
+                            f"unexpected purpose: {kwargs['purpose']}"
+                        )
+
+                client = FakeProvider()
+                run = build_imported_generation_run(
+                    (result,),
+                    generation_settings=settings,
+                    level=level,
+                    request_id=request_id,
+                    learning_intent=intent,
+                    plan_override=adjusted_plan,
+                )
+                adapter = BoundedProviderGenerationAdapter(
+                    runtime_settings=runtime,
+                    generation_settings=settings,
+                    provider_client_factory=lambda: client,
+                )
+                completed = execute_generation_lifecycle(
+                    run,
+                    planner_callback=adapter.planner_callback,
+                    generator_callback=adapter,
+                    critic_callback=adapter.critic_callback,
+                    supplement_callback=None,
+                ).run
+
+                planner_request = next(
+                    request
+                    for purpose, request in provider_calls
+                    if purpose == "planner"
+                )
+                planner_points = {
+                    point["point_id"]: point.get("desired_card_count")
+                    for point in planner_request["points"]
+                }
+                self.assertEqual(planner_points, expected)
+                self.assertTrue(all(
+                    point["priority"] in {
+                        "essential", "important", "optional",
+                    }
+                    for point in planner_request["points"]
+                ))
+                generated_ids = {
+                    point["point_id"]
+                    for purpose, request in provider_calls
+                    if purpose == "generate"
+                    for point in request["points"]
+                }
+                self.assertFalse(generated_ids & zero_ids)
+                self.assertEqual(completed.plan.points, adjusted_plan.points)
+
+    def test_standard_and_deep_all_zero_plan_completes_without_provider_or_reservation(self):
+        from ankiforge_ai.intelligence import (
+            IntelligenceLevel,
+            learning_intent_from_settings,
+        )
+        from ankiforge_ai.pipeline.generation_settings import GenerationSettings
+        from ankiforge_ai.ui.beginner_ai_card_drafts import (
+            BeginnerAIProviderRuntimeSettings,
+        )
+        from ankiforge_ai.ui.universal_document_generation_adapter import (
+            BoundedProviderGenerationAdapter,
+            build_imported_generation_run,
+            build_imported_knowledge_plan,
+        )
+        from ankiforge_ai.workbench.generation_lifecycle import (
+            execute_generation_lifecycle,
+        )
+
+        result = self._worker_result()
+        settings = GenerationSettings(card_mode="auto", card_count="fewer")
+        intent = learning_intent_from_settings(settings)
+        local_plan = build_imported_knowledge_plan(
+            (result,),
+            learning_intent=intent,
+        )
+        all_zero_plan = replace(
+            local_plan,
+            points=tuple(
+                replace(point, desired_card_count=0)
+                for point in local_plan.points
+            ),
+        )
+        runtime = BeginnerAIProviderRuntimeSettings(
+            provider_name="Fake",
+            base_url="https://provider.invalid/v1",
+            model="fake-model",
+            api_key="session-secret",
+        )
+
+        for request_id, level in enumerate(
+            (IntelligenceLevel.STANDARD, IntelligenceLevel.DEEP),
+            start=30,
+        ):
+            with self.subTest(level=level.value):
+                provider_calls = []
+
+                class FailingIfCalledProvider:
+                    def complete_json(self, **kwargs):
+                        provider_calls.append(kwargs["purpose"])
+                        if kwargs["purpose"] == "planner":
+                            request = json.loads(kwargs["user_prompt"])
+                            return {
+                                "point_ids": [
+                                    point["point_id"]
+                                    for point in request["points"]
+                                ]
+                            }
+                        return {"cards": []}
+
+                client = FailingIfCalledProvider()
+                run = build_imported_generation_run(
+                    (result,),
+                    generation_settings=settings,
+                    level=level,
+                    request_id=request_id,
+                    learning_intent=intent,
+                    plan_override=all_zero_plan,
+                )
+                original_budget = run.call_budget
+                adapter = BoundedProviderGenerationAdapter(
+                    runtime_settings=runtime,
+                    generation_settings=settings,
+                    provider_client_factory=lambda: client,
+                )
+
+                completed = execute_generation_lifecycle(
+                    run,
+                    planner_callback=adapter.planner_callback,
+                    generator_callback=adapter,
+                    critic_callback=adapter.critic_callback,
+                    supplement_callback=adapter.supplement_callback,
+                ).run
+
+                self.assertEqual(provider_calls, [])
+                self.assertEqual(completed.call_budget, original_budget)
+                self.assertEqual(completed.call_budget.reservations, ())
+                self.assertEqual(completed.cards, ())
+                self.assertEqual(completed.status.value, "completed")
+                self.assertEqual(completed.stage.value, "completed")
+                self.assertEqual(completed.plan.points, all_zero_plan.points)
+                self.assertIsNotNone(completed.coverage_report)
+                self.assertEqual(
+                    len(completed.coverage_report.point_results),
+                    len(all_zero_plan.points),
+                )
+
+    def test_multi_batch_quota_aggregation_and_exhausted_supplement_are_no_call(self):
+        from ankiforge_ai.intelligence import (
+            CallPurpose,
+            GenerationStage,
+            IntelligenceLevel,
+            assess_generation_coverage,
+            learning_intent_from_settings,
+            reserve_run_call,
+            start_chunk,
+            succeed_chunk,
+            transition_run,
+        )
+        from ankiforge_ai.pipeline.generation_settings import GenerationSettings
+        from ankiforge_ai.ui.beginner_ai_card_drafts import (
+            BeginnerAIProviderRuntimeSettings,
+        )
+        from ankiforge_ai.ui.universal_document_generation_adapter import (
+            BoundedProviderGenerationAdapter,
+            build_imported_generation_run,
+            build_imported_knowledge_plan,
+        )
+        from ankiforge_ai.workbench.generation_lifecycle import (
+            apply_coverage_supplement,
+            execute_generation_lifecycle,
+        )
+
+        result = self._worker_result()
+        settings = GenerationSettings(card_mode="auto", card_count="fewer")
+        intent = learning_intent_from_settings(settings)
+        local_plan = build_imported_knowledge_plan(
+            (result,),
+            learning_intent=intent,
+        )
+        desired_counts = (2, 1, 1, 1)
+        quota_plan = replace(
+            local_plan,
+            points=tuple(
+                replace(
+                    point,
+                    desired_card_count=(
+                        desired_counts[index]
+                        if index < len(desired_counts)
+                        else 0
+                    ),
+                )
+                for index, point in enumerate(local_plan.points)
+            ),
+        )
+        runtime = BeginnerAIProviderRuntimeSettings(
+            provider_name="Fake",
+            base_url="https://provider.invalid/v1",
+            model="fake-model",
+            api_key="session-secret",
+        )
+        provider_calls = []
+
+        class FakeProvider:
+            def complete_json(self, **kwargs):
+                request = json.loads(kwargs["user_prompt"])
+                provider_calls.append((kwargs["purpose"], request))
+                if kwargs["purpose"] == "planner":
+                    return {
+                        "point_ids": [
+                            point["point_id"] for point in request["points"]
+                        ]
+                    }
+                if kwargs["purpose"] == "generate":
+                    cards = []
+                    for point in request["points"]:
+                        for index in range(point["desired_card_count"]):
+                            cards.append({
+                                "point_id": point["point_id"],
+                                "front": f"Question {index}: {point['title']}?",
+                                "back": point["evidence"],
+                                "source_excerpt": point["evidence"],
+                            })
+                    return {"cards": cards}
+                raise AssertionError(f"unexpected purpose: {kwargs['purpose']}")
+
+        client = FakeProvider()
+        run = build_imported_generation_run(
+            (result,),
+            generation_settings=settings,
+            level=IntelligenceLevel.STANDARD,
+            request_id=40,
+            learning_intent=intent,
+            plan_override=quota_plan,
+        )
+        adapter = BoundedProviderGenerationAdapter(
+            runtime_settings=runtime,
+            generation_settings=settings,
+            provider_client_factory=lambda: client,
+        )
+        completed = execute_generation_lifecycle(
+            run,
+            planner_callback=adapter.planner_callback,
+            generator_callback=adapter,
+            critic_callback=None,
+            supplement_callback=None,
+        ).run
+        generation_requests = [
+            request
+            for purpose, request in provider_calls
+            if purpose == "generate"
+        ]
+        self.assertGreater(len(generation_requests), 1)
+        self.assertEqual(
+            sum(request["max_cards"] for request in generation_requests),
+            5,
+        )
+        self.assertEqual(len(completed.cards), 5)
+
+        exhausted_plan = replace(
+            quota_plan,
+            points=(
+                replace(quota_plan.points[0], desired_card_count=1),
+                *(replace(point, desired_card_count=0) for point in quota_plan.points[1:]),
+            ),
+        )
+        exhausted_run = build_imported_generation_run(
+            (result,),
+            generation_settings=settings,
+            level=IntelligenceLevel.DEEP,
+            request_id=41,
+            learning_intent=intent,
+            plan_override=exhausted_plan,
+        )
+        exhausted_run = transition_run(exhausted_run, GenerationStage.PLANNING)
+        exhausted_run = transition_run(exhausted_run, GenerationStage.GENERATING)
+        exhausted_run = reserve_run_call(exhausted_run, CallPurpose.GENERATE)
+        exhausted_point = exhausted_plan.points[0]
+        candidate_id = "card-feedfacefeedface"
+        exhausted_card = {
+            "candidate_id": candidate_id,
+            "point_id": exhausted_point.point_id,
+            "section_id": exhausted_point.section_id,
+            "front": "Grounded question?",
+            "back": "Grounded answer.",
+            "source_excerpt": "Grounded",
+            "recommended_template": exhausted_point.recommended_template,
+        }
+        for chunk in exhausted_run.chunks:
+            exhausted_run = start_chunk(exhausted_run, chunk.chunk_id)
+            exhausted_run = succeed_chunk(
+                exhausted_run,
+                chunk.chunk_id,
+                (exhausted_card,)
+                if chunk.chunk_id == exhausted_point.source_chunk_ids[0]
+                else (),
+            )
+        exhausted_run = transition_run(
+            exhausted_run,
+            GenerationStage.REVIEWING,
+        )
+        exhausted_run = replace(
+            exhausted_run,
+            blocked_candidate_ids=(candidate_id,),
+        )
+        exhausted_run = transition_run(
+            exhausted_run,
+            GenerationStage.CHECKING_COVERAGE,
+        )
+        coverage = assess_generation_coverage(
+            exhausted_plan.points,
+            ({
+                "candidate_id": candidate_id,
+                "point_id": exhausted_point.point_id,
+                "section_id": exhausted_point.section_id,
+            },),
+            section_ids=tuple(dict.fromkeys(
+                point.section_id for point in exhausted_plan.points
+            )),
+            max_cards=settings.card_hard_max,
+            blocked_candidate_ids=(candidate_id,),
+        )
+        exhausted_run = replace(exhausted_run, coverage_report=coverage)
+        supplement_calls_before = len(provider_calls)
+        budget_before = exhausted_run.call_budget
+
+        after_supplement = apply_coverage_supplement(
+            exhausted_run,
+            supplement_callback=adapter.supplement_callback,
+            continue_if_current=lambda: True,
+        )
+
+        self.assertEqual(len(provider_calls), supplement_calls_before)
+        self.assertEqual(after_supplement.call_budget, budget_before)
+        self.assertFalse(after_supplement.supplement_used)
+
     def test_target_deck_change_disables_profile_and_invalidates_generation(self):
         profile = self.panel_module.DeckStyleProfile(
             enabled=True,

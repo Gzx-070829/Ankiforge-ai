@@ -219,6 +219,7 @@ class GenerationRun:
             chunks=chunks,
             call_budget=self.call_budget,
             error_code=self.error_code,
+            plan=self.plan,
         )
         frozen_document = _freeze_snapshot(self.document_snapshot)
         frozen_settings = _freeze_snapshot(self.settings_snapshot)
@@ -526,7 +527,7 @@ def complete_run(run: GenerationRun) -> GenerationRun:
     if not any(
         reservation.purpose is CallPurpose.GENERATE
         for reservation in run.call_budget.reservations
-    ):
+    ) and not _plan_has_zero_generation_quota(run.plan):
         raise ValueError("generation_call_not_reserved")
     status = (
         GenerationRunStatus.PARTIAL
@@ -607,6 +608,7 @@ def _validate_run_coherence(
     chunks: tuple[ChunkGenerationSnapshot, ...],
     call_budget: CallBudget,
     error_code: Optional[str],
+    plan: object,
 ) -> None:
     failed = any(
         chunk.state is ChunkGenerationState.FAILED for chunk in chunks
@@ -636,7 +638,7 @@ def _validate_run_coherence(
         if not any(
             reservation.purpose is CallPurpose.GENERATE
             for reservation in call_budget.reservations
-        ):
+        ) and not _plan_has_zero_generation_quota(plan):
             raise ValueError("generation_call_not_reserved")
     if stage in {
         GenerationStage.REVIEWING,
@@ -691,6 +693,17 @@ def _validate_run_coherence(
         for reservation in call_budget.reservations
     ):
         raise ValueError("call reservation is incoherent with the run stage")
+
+
+def _plan_has_zero_generation_quota(plan: object) -> bool:
+    from .planning.models import KnowledgePlan
+
+    if not isinstance(plan, KnowledgePlan) or not plan.points:
+        return False
+    values = tuple(
+        point.desired_card_count for point in plan.points
+    )
+    return all(type(value) is int and value == 0 for value in values)
 
 
 def _coverage_candidate_record(card: object):

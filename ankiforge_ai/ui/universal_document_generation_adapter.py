@@ -257,6 +257,11 @@ class BoundedProviderGenerationAdapter:
         self._require_deck_style_match(run)
         _require_reserved(run, CallPurpose.PLANNER)
         plan = _require_plan(run)
+        eligible_points = tuple(
+            point for point in plan.points if point.desired_card_count > 0
+        )
+        if not eligible_points:
+            return plan
         try:
             payload = self._complete(
                 purpose="planner",
@@ -276,7 +281,10 @@ class BoundedProviderGenerationAdapter:
                             {
                                 "point_id": point.point_id,
                                 "title": point.title[:100],
-                                "priority": point.priority,
+                                "priority": point.priority.value,
+                                "desired_card_count": (
+                                    point.desired_card_count
+                                ),
                                 "recommended_template": (
                                     point.recommended_template
                                 ),
@@ -291,19 +299,34 @@ class BoundedProviderGenerationAdapter:
                                     max_chars=120,
                                 ),
                             }
-                            for point in plan.points
+                            for point in eligible_points
                         ],
                     },
                     ensure_ascii=False,
                 ),
             )
-            point_ids = _planner_point_ids(payload, plan)
+            point_ids = _planner_point_ids(
+                payload,
+                plan,
+                allowed_point_ids={
+                    point.point_id for point in eligible_points
+                },
+            )
         except Exception:
             return plan
         by_id = {point.point_id: point for point in plan.points}
-        ordered = tuple(by_id[point_id] for point_id in point_ids)
-        ordered += tuple(
-            point for point in plan.points if point.point_id not in point_ids
+        ordered_eligible = tuple(by_id[point_id] for point_id in point_ids)
+        ordered_eligible += tuple(
+            point
+            for point in eligible_points
+            if point.point_id not in point_ids
+        )
+        eligible_iterator = iter(ordered_eligible)
+        ordered = tuple(
+            point
+            if point.desired_card_count == 0
+            else next(eligible_iterator)
+            for point in plan.points
         )
         return KnowledgePlan(
             plan_id=build_knowledge_plan_id(
@@ -1058,17 +1081,24 @@ def _allocated_point_card_quotas(
     return quotas
 
 
-def _planner_point_ids(payload: object, plan: KnowledgePlan) -> tuple[str, ...]:
+def _planner_point_ids(
+    payload: object,
+    plan: KnowledgePlan,
+    *,
+    allowed_point_ids: set[str],
+) -> tuple[str, ...]:
     if not isinstance(payload, Mapping) or set(payload) != {"point_ids"}:
         raise ValueError("planner output is invalid")
     point_ids = payload.get("point_ids")
     known = {point.point_id for point in plan.points}
     if (
-        not isinstance(point_ids, list)
+        not allowed_point_ids
+        or not allowed_point_ids.issubset(known)
+        or not isinstance(point_ids, list)
         or not point_ids
-        or len(point_ids) > len(known)
+        or len(point_ids) > len(allowed_point_ids)
         or len(set(point_ids)) != len(point_ids)
-        or any(point_id not in known for point_id in point_ids)
+        or any(point_id not in allowed_point_ids for point_id in point_ids)
     ):
         raise ValueError("planner output is invalid")
     return tuple(point_ids)
