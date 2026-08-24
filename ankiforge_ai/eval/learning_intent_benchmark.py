@@ -8,12 +8,15 @@ session-local knowledge-gap paths.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 from ..document import BlockKind, import_documents
 from ..intelligence import (
     CardCountPreference,
     ContentDepth,
+    DeckStyleProfile,
+    IntelligenceLevel,
     KnowledgeGapAssessment,
     KnowledgePointPriority,
     KnowledgeStatus,
@@ -29,6 +32,10 @@ from ..intelligence import (
     deduplicate_cards,
     route_template,
 )
+from ..intelligence.run_context import build_safe_run_settings_snapshot
+from ..pipeline.card_quality import evaluate_card_batch, evaluate_card_quality
+from ..pipeline.generation_settings import GenerationSettings
+from ..pipeline.prompt_profile import build_prompt_profile
 
 
 _HARD_CAP = 12
@@ -85,6 +92,8 @@ def evaluate_learning_intent_suite(fixtures_root: str | Path) -> dict[str, objec
         for case in depths.values()
     )
     depth_failures = _depth_independence_failures(matrix)
+    strict_depth_expansions = _strict_depth_expansions(matrix)
+    goal_variant_failures = _goal_semantic_variant_failures(matrix)
     ungrounded = tuple(
         sorted(
             {
@@ -126,6 +135,7 @@ def evaluate_learning_intent_suite(fixtures_root: str | Path) -> dict[str, objec
     )
 
     deck_style = _deck_style_comparison(matrix["machine_learning"])
+    quality_semantics = _quality_semantics_probe(*loaded["pandas_numpy"])
     gap = _knowledge_gap_outcome(
         _plan_for(
             *loaded["pandas_numpy"],
@@ -137,6 +147,7 @@ def evaluate_learning_intent_suite(fixtures_root: str | Path) -> dict[str, objec
         "goal_depth_matrix": matrix,
         "fixture_outcomes": fixture_outcomes,
         "deck_style_comparison": deck_style,
+        "quality_semantics": quality_semantics,
         "knowledge_gap": gap,
         "metrics": {
             "network_calls": 0,
@@ -144,6 +155,8 @@ def evaluate_learning_intent_suite(fixtures_root: str | Path) -> dict[str, objec
             "anki_calls": 0,
             "goal_matrix_cases": len(cases),
             "depth_independence_failures": depth_failures,
+            "strict_depth_expansions": strict_depth_expansions,
+            "goal_semantic_variant_failures": goal_variant_failures,
             "ungrounded_point_ids": ungrounded,
             "deck_style_fact_changes": int(
                 deck_style["concise"]["point_ids"]
@@ -231,7 +244,7 @@ def _evaluate_case(document, analysis, chunks, plan):
         review_decisions=decisions,
     )
     duplicates = deduplicate_cards(cards)
-    candidate_ids = tuple(card["candidate_id"] for card in cards)
+    quality = evaluate_card_batch(cards)
     semantic_types = tuple(
         _semantic_point_type(point, chunks_by_id[point.source_chunk_ids[0]].text)
         for point in plan.points
@@ -254,7 +267,9 @@ def _evaluate_case(document, analysis, chunks, plan):
             if point.priority is KnowledgePointPriority.ESSENTIAL
         ),
         "point_types": tuple(dict.fromkeys(semantic_types)),
+        "point_type_sequence": semantic_types,
         "template_ids": tuple(dict.fromkeys(template_ids)),
+        "template_id_sequence": template_ids,
         "reason_codes": tuple(
             dict.fromkeys(point.reason_code for point in plan.points)
         ),
@@ -263,14 +278,15 @@ def _evaluate_case(document, analysis, chunks, plan):
             point.priority is KnowledgePointPriority.OPTIONAL
             for point in plan.points
         ),
-        "ungrounded_point_ids": ()
-        if plan_coverage.is_grounded
-        else tuple(point_ids),
+        "ungrounded_point_ids": plan_coverage.invalid_point_ids,
         "missing_essential_point_ids": generation_coverage.missing_high_priority_point_ids,
         "duplicate_card_ids": duplicates.duplicate_candidate_ids,
-        "non_atomic_card_ids": ()
-        if len(candidate_ids) == len(set(candidate_ids)) == len(point_ids)
-        else candidate_ids,
+        "non_atomic_card_ids": tuple(
+            result.candidate_id
+            for result in quality.results
+            if {"multiple_questions", "multi_point_card"}
+            & set(result.quality.warning_ids)
+        ),
     }
 
 
@@ -337,15 +353,180 @@ def _depth_independence_failures(matrix):
     return tuple(failures)
 
 
+def _strict_depth_expansions(matrix):
+    expansions = []
+    for fixture_id, goals in matrix.items():
+        for goal, cases in goals.items():
+            core = set(cases[ContentDepth.CORE.value]["point_ids"])
+            standard = set(cases[ContentDepth.STANDARD.value]["point_ids"])
+            detailed = set(cases[ContentDepth.DETAILED.value]["point_ids"])
+            if core < standard or standard < detailed:
+                expansions.append(f"{fixture_id}:{goal}")
+    return tuple(sorted(expansions))
+
+
+def _goal_semantic_variant_failures(matrix):
+    failures = []
+    for fixture_id, goals in matrix.items():
+        signatures = {
+            (
+                cases[ContentDepth.DETAILED.value]["point_ids"],
+                cases[ContentDepth.DETAILED.value]["template_id_sequence"],
+            )
+            for cases in goals.values()
+        }
+        if len(signatures) < 2:
+            failures.append(fixture_id)
+    return tuple(failures)
+
+
 def _deck_style_comparison(goals):
     case = goals[LearningGoal.DEEP_UNDERSTANDING.value][ContentDepth.STANDARD.value]
     facts = {
         "point_ids": case["point_ids"],
         "source_chunk_ids": case["source_chunk_ids"],
     }
+    settings = GenerationSettings(
+        card_mode="concept",
+        card_count="balanced",
+        answer_length="short",
+        language="en",
+        learning_goal=LearningGoal.DEEP_UNDERSTANDING.value,
+        content_depth=ContentDepth.STANDARD.value,
+        preferred_card_min=4,
+        preferred_card_max=8,
+        card_hard_max=_HARD_CAP,
+    )
+    intent = LearningIntent(
+        LearningGoal.DEEP_UNDERSTANDING,
+        ContentDepth.STANDARD,
+        CardCountPreference(4, 8, _HARD_CAP),
+    )
+    concise = _style_preparation("concise", settings, intent)
+    detailed = _style_preparation("detailed", settings, intent)
     return {
-        "concise": {**facts, "answer_target": "one direct sentence"},
-        "detailed": {**facts, "answer_target": "two grounded explanatory sentences"},
+        "concise": {**facts, **concise},
+        "detailed": {**facts, **detailed},
+    }
+
+
+def _style_preparation(density, settings, intent):
+    profile = DeckStyleProfile(
+        enabled=True,
+        selected_deck_id=123,
+        selected_deck_label="Synthetic Study Deck",
+        sampled_note_count=2,
+        field_names=("Front", "Back"),
+        front_length_range=(8, 20),
+        back_length_range=(20, 400),
+        median_front_length=14,
+        median_back_length=45 if density == "concise" else 260,
+        bullet_ratio=0.5,
+        html_ratio=0.0,
+        common_layout_patterns=("plain", "bulleted"),
+        common_tags=("synthetic",),
+        preferred_template_hints=("basic",),
+        question_style_patterns=("direct_question",),
+        answer_density_band=density,
+        language_tendency_band="en",
+        real_sampling_enabled=True,
+    )
+    profile_payload = profile.to_provider_payload()
+    prompt_profile = build_prompt_profile(settings, deck_style_profile=profile)
+    prompt_text = prompt_profile.as_prompt_text()
+    snapshot = build_safe_run_settings_snapshot(
+        generation_settings=settings.to_safe_dict(),
+        learning_intent=intent,
+        intelligence_level=IntelligenceLevel.STANDARD,
+        document_count=1,
+        deck_style_payload=profile_payload,
+    )
+    return {
+        "answer_density_band": profile.answer_density_band,
+        "answer_target": prompt_profile.answer_guidance,
+        "profile_payload": profile_payload,
+        "safe_payload": dict(snapshot["deck_style"]),
+        "quality_rules": prompt_profile.quality_rules,
+        "prompt_prepared": bool(prompt_text),
+    }
+
+
+def _quality_semantics_probe(document, analysis, chunks):
+    plan = _plan_for(
+        document,
+        analysis,
+        chunks,
+        LearningGoal.CORE_UNDERSTANDING,
+        ContentDepth.CORE,
+    )
+    essential = next(
+        point
+        for point in plan.points
+        if point.priority is KnowledgePointPriority.ESSENTIAL
+        and point.desired_card_count
+    )
+    card = {
+        "candidate_id": "probe-essential",
+        "point_id": essential.point_id,
+        "section_id": essential.section_id,
+        "chunk_id": essential.source_chunk_ids[0],
+        "front": "What single source point is being reviewed?",
+        "back": essential.title,
+    }
+    section_ids = tuple(section.section_id for section in document.sections)
+    kept = assess_generation_coverage(
+        (essential,),
+        (card,),
+        section_ids=section_ids,
+        max_cards=_HARD_CAP,
+        review_decisions={"probe-essential": "keep"},
+    )
+    discarded = assess_generation_coverage(
+        (essential,),
+        (card,),
+        section_ids=section_ids,
+        max_cards=_HARD_CAP,
+        review_decisions={"probe-essential": "discard"},
+    )
+    duplicate_cards = (
+        {"candidate_id": "probe-original", "front": "What is X?", "back": "X is synthetic."},
+        {"candidate_id": "probe-duplicate", "front": "What is X?", "back": "X is synthetic."},
+    )
+    duplicate_ids = deduplicate_cards(duplicate_cards).duplicate_candidate_ids
+    atomic = evaluate_card_quality(
+        "What does photosynthesis convert?",
+        "Photosynthesis converts light energy into chemical energy.",
+    )
+    non_atomic = evaluate_card_quality(
+        "What is the input? What is the output?",
+        "- light energy\n- carbon dioxide\n- chemical energy",
+    )
+    invalid_point = replace(
+        essential,
+        title="Synthetic grounding probe absent from every source chunk",
+    )
+    invalid_plan = replace(
+        plan,
+        points=tuple(
+            invalid_point if point.point_id == essential.point_id else point
+            for point in plan.points
+        ),
+    )
+    grounding = assess_plan_coverage(document, chunks, invalid_plan)
+    atomic_rule_ids = {"multiple_questions", "multi_point_card"}
+    return {
+        "kept_essential_covered": essential.point_id in kept.covered_point_ids,
+        "discarded_essential_covered": essential.point_id in discarded.covered_point_ids,
+        "discarded_essential_status": discarded.point(essential.point_id).status.value,
+        "detected_duplicate_ids": duplicate_ids,
+        "atomic_warning_ids": tuple(
+            rule_id for rule_id in atomic.warning_ids if rule_id in atomic_rule_ids
+        ),
+        "non_atomic_warning_ids": tuple(
+            rule_id for rule_id in non_atomic.warning_ids if rule_id in atomic_rule_ids
+        ),
+        "grounding_probe_point_id": essential.point_id,
+        "invalid_grounding_point_ids": grounding.invalid_point_ids,
     }
 
 

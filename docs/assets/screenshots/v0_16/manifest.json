@@ -59,12 +59,12 @@
     {
       "scenario": "English Create — learning goal selection",
       "filename": "11_en_create.png",
-      "sha256": "01ddc15761ff242922ef092bfd56dddd223088fe71e6c3150820f3f296caf771"
+      "sha256": "1e674b2321383bad520e914fdbd40a6ce2a5509998b7435dc0807e1e97e9b8de"
     },
     {
       "scenario": "English Review with source and priority",
       "filename": "12_en_review.png",
-      "sha256": "8ba4619019b1123a6864df3d9a5b67a15a8e430873ace4addef018855351c040"
+      "sha256": "404776e65ae3dba40e74354a5ace6bda1cec3dcfd0e8cea73288f2eb69279a0f"
     }
   ]
 }

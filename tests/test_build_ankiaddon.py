@@ -52,6 +52,28 @@ class BuildAnkiAddonTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIsNotNone(_blocked_reason(PurePosixPath(path)))
 
+    def test_allowed_suffixes_cannot_bypass_forbidden_directory_contract(self):
+        forbidden_paths = (
+            "native/adapter.py",
+            "natives/adapter.py",
+            "model/metadata.json",
+            "models/metadata.json",
+            "screen/mock.png",
+            "screens/mock.png",
+            "screenshot/mock.png",
+            "screenshots/mock.png",
+            "log/provider.json",
+            "logs/provider.json",
+            "config/settings.json",
+            "configs/settings.json",
+            "secret/local.json",
+            "secrets/local.json",
+        )
+
+        for path in forbidden_paths:
+            with self.subTest(path=path):
+                self.assertIsNotNone(_blocked_reason(PurePosixPath(path)))
+
     def test_runtime_paths_are_not_blocked(self):
         for path in (
             "__init__.py",
@@ -59,6 +81,9 @@ class BuildAnkiAddonTests(unittest.TestCase):
             "manifest.json",
             "ui/card_maker_panel.py",
             "ui/file_drop_text_edit.py",
+            "ui/screens.py",
+            "pipeline/model.py",
+            "ui/config.py",
             "theme/style.css",
         ):
             with self.subTest(path=path):

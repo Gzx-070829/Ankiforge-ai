@@ -103,7 +103,7 @@
   <div class="app">
     <header>
       <div class="brand"><div class="mark">A</div><div><strong>AnkiForge AI</strong><span>v0.16 learning intent preview</span></div></div>
-      <div class="header-actions"><button>文档能力</button><button>AI 设置</button><button class="primary">生成候选卡</button></div>
+      <div class="header-actions"><button id="document-action">文档能力</button><button id="settings-action">AI 设置</button><button id="generate-action" class="primary">生成候选卡</button></div>
     </header>
     <main>
       <nav>
@@ -117,7 +117,13 @@
     <footer>Mock UI preview — no live Anki, Provider, or collection</footer>
   </div>
   <script>
-    const state = new URLSearchParams(location.search).get("state") || "01";
+    const state = new URLSearchParams(location.search).get("state") || location.hash.slice(1) || "01";
+    const english = state === "11" || state === "12";
+    if (english) {
+      document.getElementById("document-action").textContent = "Document capabilities";
+      document.getElementById("settings-action").textContent = "AI settings";
+      document.getElementById("generate-action").textContent = "Generate candidates";
+    }
     const zhSide = `<aside class="side"><div class="card"><div class="card-title"><h3>本次运行</h3><span class="tag green">本地规划</span></div><div class="status"><i class="dot"></i><div><b>材料已就绪</b><span>合成示例 · 无私人内容</span></div></div><div class="status"><i class="dot"></i><div><b>来源约束开启</b><span>事实与来源片段保持一致</span></div></div><div class="status"><i class="dot"></i><div><b>调用预算</b><span>规划阶段 0 Provider calls</span></div></div></div><div class="card"><div class="hint">安全边界</div><p style="font-size:13px;line-height:1.55;margin:8px 0 0">候选卡仍需人工审核、重复检查和最终确认。</p></div></aside>`;
     const enSide = `<aside class="side"><div class="card"><div class="card-title"><h3>This run</h3><span class="tag green">Local plan</span></div><div class="status"><i class="dot"></i><div><b>Material ready</b><span>Synthetic demo · no private content</span></div></div><div class="status"><i class="dot"></i><div><b>Source grounded</b><span>Facts and chunks stay fixed</span></div></div><div class="status"><i class="dot"></i><div><b>Call budget</b><span>Planning uses 0 Provider calls</span></div></div></div><div class="card"><div class="hint">Safety boundary</div><p style="font-size:13px;line-height:1.55;margin:8px 0 0">Candidates still require review, duplicate checking, and final confirmation.</p></div></aside>`;
     const scenes = {

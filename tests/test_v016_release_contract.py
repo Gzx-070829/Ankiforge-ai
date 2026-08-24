@@ -41,7 +41,9 @@ class V016ReleaseContractTests(unittest.TestCase):
             "docs/manual_anki_acceptance.md",
         ):
             with self.subTest(path=path):
-                self.assertIn(VERSION, self.read(path))
+                surface = self.read(path)
+                self.assertIn(VERSION, surface)
+                self.assertNotIn("0.15.0", surface)
 
     def test_required_learning_intent_guides_are_present_and_literal(self):
         required_paths = (
@@ -179,6 +181,11 @@ class V016ReleaseContractTests(unittest.TestCase):
     def test_offline_preview_has_exact_verified_1440_by_900_assets(self):
         html = self.read("docs/assets/ui_preview_v0_16.html")
         self.assertIn(MOCK_DISCLOSURE, html)
+        self.assertIn('id="document-action"', html)
+        self.assertIn('id="settings-action"', html)
+        self.assertIn('id="generate-action"', html)
+        for label in ("Document capabilities", "AI settings", "Generate candidates"):
+            self.assertIn(label, html)
         manifest_path = ROOT / "docs/assets/screenshots/v0_16/manifest.json"
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 

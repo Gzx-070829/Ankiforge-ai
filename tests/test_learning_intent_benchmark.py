@@ -21,6 +21,56 @@ GOALS = (
     "deep_understanding",
 )
 DEPTHS = ("core", "standard", "detailed")
+EXPECTED_CASE_OUTCOMES = {
+    "math_formula": {
+        "core_understanding": ((1, "concept", "concept"),) * 3,
+        "systematic_learning": (
+            (1, "concept", "quick_review"),
+            (1, "concept", "concept"),
+            (1, "concept", "concept"),
+        ),
+        "exam_review": ((1, "concept", "exam"),) * 3,
+        "deep_understanding": ((1, "concept", "concept"),) * 3,
+    },
+    "pandas_numpy": {
+        "core_understanding": (
+            (9, "formula", "formula_rule"),
+            (10, "formula", "formula_rule"),
+            (11, "formula", "formula_rule"),
+        ),
+        "systematic_learning": (
+            (10, "exam", "quick_review"),
+            (11, "exam", "code_understanding"),
+            (11, "exam", "concept"),
+        ),
+        "exam_review": (
+            (9, "exam", "exam"),
+            (11, "exam", "exam"),
+            (11, "exam", "exam"),
+        ),
+        "deep_understanding": (
+            (10, "comparison", "compare_contrast"),
+            (11, "comparison", "compare_contrast"),
+            (11, "comparison", "compare_contrast"),
+        ),
+    },
+    "machine_learning": {
+        "core_understanding": ((12, "concept", "code_understanding"),) * 3,
+        "systematic_learning": ((12, "mistake", "mistake_trap"),) * 3,
+        "exam_review": ((12, "mistake", "mistake_trap"),) * 3,
+        "deep_understanding": ((12, "concept", "concept"),) * 3,
+    },
+    "code_process_table_mixed": {
+        "core_understanding": (
+            (6, "process", "process_steps"),
+            (7, "process", "process_steps"),
+            (7, "process", "process_steps"),
+        ),
+        "systematic_learning": ((7, "process", "process_steps"),) * 3,
+        "exam_review": ((7, "process", "process_steps"),) * 3,
+        "deep_understanding": ((7, "comparison", "compare_contrast"),) * 3,
+    },
+}
 
 
 class LearningIntentBenchmarkTests(unittest.TestCase):
@@ -41,6 +91,17 @@ class LearningIntentBenchmarkTests(unittest.TestCase):
         self.assertEqual(metrics["optional_point_overflow"], 0)
         self.assertEqual(metrics["duplicate_card_ids"], ())
         self.assertEqual(metrics["non_atomic_card_ids"], ())
+        self.assertEqual(metrics["goal_semantic_variant_failures"], ())
+        self.assertEqual(
+            metrics["strict_depth_expansions"],
+            (
+                "code_process_table_mixed:core_understanding",
+                "pandas_numpy:core_understanding",
+                "pandas_numpy:deep_understanding",
+                "pandas_numpy:exam_review",
+                "pandas_numpy:systematic_learning",
+            ),
+        )
 
     def test_four_fixture_goal_depth_matrix_is_monotonic_under_one_hard_cap(self):
         matrix = self.summary["goal_depth_matrix"]
@@ -61,6 +122,23 @@ class LearningIntentBenchmarkTests(unittest.TestCase):
                 self.assertTrue(
                     all(len(cases[depth]["point_ids"]) <= 12 for depth in DEPTHS)
                 )
+
+    def test_all_48_cases_have_literal_planner_semantic_outcomes(self):
+        matrix = self.summary["goal_depth_matrix"]
+        observed = {}
+        for fixture_id in MATRIX_FIXTURES:
+            observed[fixture_id] = {}
+            for goal in GOALS:
+                observed[fixture_id][goal] = tuple(
+                    (
+                        len(matrix[fixture_id][goal][depth]["point_ids"]),
+                        matrix[fixture_id][goal][depth]["point_type_sequence"][0],
+                        matrix[fixture_id][goal][depth]["template_id_sequence"][0],
+                    )
+                    for depth in DEPTHS
+                )
+
+        self.assertEqual(observed, EXPECTED_CASE_OUTCOMES)
 
     def test_literal_goal_semantics_select_exam_recall_and_deep_relationships(self):
         detailed = self.summary["goal_depth_matrix"]["machine_learning"]
@@ -105,8 +183,43 @@ class LearningIntentBenchmarkTests(unittest.TestCase):
             comparison["concise"]["answer_target"],
             comparison["detailed"]["answer_target"],
         )
+        self.assertEqual(comparison["concise"]["answer_density_band"], "concise")
+        self.assertEqual(comparison["detailed"]["answer_density_band"], "detailed")
+        self.assertEqual(
+            comparison["concise"]["profile_payload"]["answer_density_band"],
+            "concise",
+        )
+        self.assertEqual(
+            comparison["detailed"]["profile_payload"]["answer_density_band"],
+            "detailed",
+        )
+        self.assertEqual(
+            comparison["concise"]["safe_payload"]["role"],
+            "style_preference_not_source",
+        )
+        self.assertEqual(
+            comparison["concise"]["quality_rules"],
+            comparison["detailed"]["quality_rules"],
+        )
         self.assertNotIn("front", comparison["concise"])
         self.assertNotIn("back", comparison["detailed"])
+
+    def test_review_coverage_duplicate_atomicity_and_grounding_are_literal(self):
+        semantics = self.summary["quality_semantics"]
+
+        self.assertTrue(semantics["kept_essential_covered"])
+        self.assertFalse(semantics["discarded_essential_covered"])
+        self.assertEqual(semantics["discarded_essential_status"], "discarded")
+        self.assertEqual(semantics["detected_duplicate_ids"], ("probe-duplicate",))
+        self.assertEqual(semantics["atomic_warning_ids"], ())
+        self.assertEqual(
+            semantics["non_atomic_warning_ids"],
+            ("multiple_questions", "multi_point_card"),
+        )
+        self.assertEqual(
+            semantics["invalid_grounding_point_ids"],
+            (semantics["grounding_probe_point_id"],),
+        )
 
     def test_gap_adjustment_is_bounded_to_five_user_self_assessments(self):
         gap = self.summary["knowledge_gap"]
