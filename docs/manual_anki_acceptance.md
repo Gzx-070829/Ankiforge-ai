@@ -1,11 +1,11 @@
-# v0.15.0 Manual Anki Acceptance / 真实 Anki 人工验收
+# v0.16.0 Manual Anki Acceptance / 真实 Anki 人工验收
 
 ## Packaged startup hotfix gate
 
 - [ ] 在 Anki 26.05 中从最终 `.ankiaddon` 安装并重启。
 - [ ] 重启后不出现“插件启动失败”窗口，也不出现 `ModuleNotFoundError: No module named 'ankiforge_ai'`。
 - [ ] 从“工具”菜单打开 AnkiForge AI，再直接关闭窗口；此步骤不输入 API key、不调用 Provider、不写入 Anki。
-- [ ] 确认插件管理器显示 `0.15.0`，且加载目录名称不影响启动。
+- [ ] 确认插件管理器显示 `0.16.0`，且加载目录名称不影响启动。
 
 自动测试不能证明 PyQt 布局、Anki 版本兼容性或真实写入行为。候选包必须在独立 profile 或测试牌组中验收；不要使用私人主 collection 作为首测环境。
 
@@ -164,5 +164,16 @@
 - [ ] 对本轮允许的最大 10 张 kept cards 执行最终 duplicate recheck + write，记录总耗时并确认没有重复写入或重入。
 - [ ] 在 Anki 同步占用/collection lock 场景观察提示、取消和恢复行为；任何冻结、双写或不可信结果都阻止发布。
 - [ ] 当前写入保持 Anki collection 约束内的同步安全路径。未来若异步化，必须单独评估 `QueryOp` / `CollectionOp`，不得把 collection mutation 放入普通后台线程。
+
+## v0.16 learning intent quality
+
+- [ ] **four-goal switching**：依次选择四种目标；确认推荐可见、**recommendation override** 生效，且相同材料的 **plan difference** 与目标语义一致。
+- [ ] **Core / Standard / Detailed**：在 **same hard cap** 下确认点集单调增加；单独修改卡片数量时观察 **count changes without depth changes**。
+- [ ] **DeckStyle default-off**：默认不读取 collection；明确启用后只读 **exact selected deck**，执行 **20-note cap**、只显示聚合结果并验证 **no note mutation**；读取异常触发 **DeckStyle failure fallback**。
+- [ ] **Gap skip**：跳过时原计划不变；启用时仅显示 **three-to-five questions**，用户状态产生可解释的 **Gap plan influence**，全过程 **zero extra Provider calls**，异常触发 **Gap failure fallback**。
+- [ ] **K / D / E / ↑ / ↓**：在 Review 列表逐个验证；输入框与编辑对话框中执行 **text/edit-dialog guard**，不得误保留、误丢弃或误导航。
+- [ ] **close during generation**：关闭窗口后回调不得复活 UI；较旧请求的 **stale callback** 不得覆盖当前计划或候选卡。
+- [ ] 来源片段与 point ID 保持一致；Style 只能改变答案详略目标，不能改变事实或来源。
+- [ ] **duplicate hard gate**、**final confirmation**、**write summary** 与 **safe write checks** 全部保留；旧 notes/cards/decks/note types/fields 不得改变。
 
 任一自动 AI 调用、未确认写入、结构 mutation、删除、key 持久化、私人数据泄露或错误报告不可信，都应阻止 merge 和公开发布。

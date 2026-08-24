@@ -2,7 +2,7 @@
 
 Roadmap 表示方向，不是当前功能承诺。所有涉及文件、Anki 数据、联网或凭证的能力都必须重新做威胁建模、测试和人工验收。
 
-当前公开代码基线为 `v0.14.1`；`v0.15.0` 开发候选已加入纯 Python workbench application core、诚实的来源证据、三态质量契约、本地近重复提示、严格白名单的非敏感偏好和温和视觉层。它不会改变公开的 Create → Review → Write 流程。当前不自动 retry，也不承诺真正取消已经开始的网络请求；Endpoint 防护是风险分类与逐会话确认，不是完整 SSRF 证明。公开 UI 暂不提供 Cloze。
+当前代码版本为 `v0.16.0`：已实现 goal/depth planning、semantic coverage、十种安全模板族与受保护的审核快捷键；DeckStyle 是默认关闭、所选牌组最多 20 条 note 的聚合功能；Knowledge Gap Preview 是实验性的会话内用户自评，不是客观测量。它不会改变公开的 Create → Review → Write 流程。AI diagnostic grading、persistent mastery、RAG、OCR、自动 retry 和 Cloze 均延期；Endpoint 防护是风险分类与逐会话确认，不是完整 SSRF 证明。
 
 ## v1.0 — 稳定与反馈
 
@@ -51,6 +51,6 @@ Cloud services、账号、远端存储和支付都不是当前插件的隐含路
 
 ## 当前明确 deferred
 
-完整 Undo、OCR、PDF parser、Obsidian vault 扫描、后台 clipboard 监听、账号、云数据库、协作和商业化全部不属于本轮实现。
+完整 Undo、AI diagnostic grading、persistent mastery、RAG、自动 retry、Cloze、OCR、PDF parser、Obsidian vault 扫描、后台 clipboard 监听、账号、云数据库、协作和商业化全部不属于 v0.16 实现。
 
 高级 HTML/Markdown 卡片渲染同样延期。当前 writer 将生成和编辑后的字段视为纯文本，只转义 HTML 一次并安全保留换行。未来如增加富文本模式，必须单独设计 allowlist/parser、查重语义、迁移行为并通过真实 Anki 安全验收。

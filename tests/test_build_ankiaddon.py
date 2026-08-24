@@ -27,6 +27,12 @@ class BuildAnkiAddonTests(unittest.TestCase):
             "temp/conversion.html",
             "tools/pandoc.exe",
             "docs/release.md",
+            "research/learning_intent_notes.md",
+            "raw_samples/diagnostic_answers.json",
+            "diagnostics/session_answers.json",
+            "optional_dependencies/pandoc.exe",
+            "backups/runtime.py",
+            "logs/provider.log",
             "user_files/preferences.json",
             "user_files/.preferences.json.tmp",
             "user_files/window_state.json",
@@ -38,6 +44,8 @@ class BuildAnkiAddonTests(unittest.TestCase):
             "debug.log",
             "credentials.json",
             "certificate.pem",
+            "native/provider.dll",
+            "weights/model.onnx",
         )
 
         for path in paths:

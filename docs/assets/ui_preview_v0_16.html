@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AnkiForge AI v0.16 offline preview</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --canvas: #f3eee7;
+      --surface: #fffdf9;
+      --surface-2: #f8f3ec;
+      --ink: #292622;
+      --muted: #746e66;
+      --line: #ded5ca;
+      --accent: #df764b;
+      --accent-soft: #fbe8de;
+      --green: #407660;
+      --green-soft: #e4f1eb;
+      --blue: #516e91;
+      --blue-soft: #e8eef6;
+      --amber: #9b6a27;
+      --amber-soft: #f8ecd6;
+      font-family: "Segoe UI", "Microsoft YaHei UI", Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; width: 100%; height: 100%; background: var(--canvas); color: var(--ink); }
+    body { overflow: hidden; }
+    .app { width: 100vw; height: 100vh; display: grid; grid-template-rows: 74px 1fr 44px; background: linear-gradient(135deg, #f5f1ea, #eee6dc); }
+    header { display: flex; align-items: center; justify-content: space-between; padding: 0 34px; border-bottom: 1px solid var(--line); background: rgba(255,253,249,.97); }
+    .brand { display: flex; align-items: center; gap: 13px; }
+    .mark { width: 40px; height: 40px; border-radius: 13px; display: grid; place-items: center; background: var(--ink); color: #fff; font-size: 22px; font-weight: 800; box-shadow: 0 7px 18px rgba(41,38,34,.17); }
+    .brand strong { display: block; font-size: 18px; letter-spacing: .1px; }
+    .brand span { color: var(--muted); font-size: 12px; }
+    .header-actions { display: flex; gap: 10px; align-items: center; }
+    button, .button { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); padding: 9px 14px; font: inherit; font-weight: 650; }
+    .primary { border-color: var(--accent); background: var(--accent); color: #fff; box-shadow: 0 4px 12px rgba(223,118,75,.24); }
+    main { display: grid; grid-template-columns: 216px 1fr; min-height: 0; }
+    nav { padding: 26px 20px; border-right: 1px solid var(--line); background: rgba(248,243,236,.78); }
+    nav h2 { margin: 0 10px 14px; color: var(--muted); text-transform: uppercase; letter-spacing: 1.4px; font-size: 11px; }
+    .nav-item { display: flex; align-items: center; gap: 11px; margin: 6px 0; padding: 12px 13px; border-radius: 11px; color: #5f5952; font-size: 14px; font-weight: 650; }
+    .nav-item.active { color: #8f4428; background: var(--accent-soft); }
+    .nav-num { width: 23px; height: 23px; display: grid; place-items: center; border-radius: 8px; border: 1px solid currentColor; font-size: 11px; }
+    #scene { padding: 28px 34px 24px; overflow: hidden; }
+    .scene-grid { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 344px; gap: 24px; }
+    .content { min-width: 0; }
+    .eyebrow { color: var(--accent); text-transform: uppercase; letter-spacing: 1.5px; font-size: 11px; font-weight: 800; }
+    h1 { margin: 8px 0 8px; font-size: 32px; line-height: 1.18; letter-spacing: -.5px; }
+    .lede { margin: 0 0 22px; max-width: 800px; color: var(--muted); font-size: 15px; line-height: 1.6; }
+    .card { margin-bottom: 16px; padding: 20px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); box-shadow: 0 8px 26px rgba(69,57,43,.06); }
+    .card-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+    .card-title h3 { margin: 0; font-size: 16px; }
+    .hint { color: var(--muted); font-size: 12px; }
+    .option-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 11px; }
+    .option { padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+    .option.selected { border: 2px solid var(--accent); padding: 13px; background: var(--accent-soft); }
+    .option strong { display: block; margin-bottom: 5px; font-size: 14px; }
+    .option span { color: var(--muted); font-size: 12px; line-height: 1.4; }
+    .depths { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .depth { padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+    .depth.selected { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+    .depth b { display: block; margin-bottom: 6px; }
+    .tag-row { display: flex; flex-wrap: wrap; gap: 7px; }
+    .tag { padding: 5px 9px; border-radius: 999px; background: var(--blue-soft); color: var(--blue); font-size: 11px; font-weight: 700; }
+    .tag.green { background: var(--green-soft); color: var(--green); }
+    .tag.amber { background: var(--amber-soft); color: var(--amber); }
+    .plan-row { display: grid; grid-template-columns: 30px 1fr auto; gap: 12px; align-items: center; padding: 12px 0; border-top: 1px solid #eee7de; }
+    .plan-row:first-child { border-top: 0; }
+    .priority { width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; font-size: 11px; font-weight: 850; background: var(--accent-soft); color: #994727; }
+    .plan-row b { display: block; font-size: 13px; }
+    .plan-row small { color: var(--muted); }
+    .side .card { padding: 18px; }
+    .status { display: flex; gap: 9px; align-items: flex-start; padding: 11px 0; border-top: 1px solid #eee7de; }
+    .status:first-of-type { border-top: 0; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; margin-top: 5px; background: var(--green); }
+    .status b { display: block; font-size: 12px; }
+    .status span { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; line-height: 1.45; }
+    .toggle { width: 45px; height: 25px; padding: 3px; border-radius: 999px; background: #cac2b9; }
+    .toggle::after { content: ""; display: block; width: 19px; height: 19px; border-radius: 50%; background: white; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
+    .toggle.on { background: var(--accent); }
+    .toggle.on::after { margin-left: 20px; }
+    .callout { padding: 15px; border-radius: 12px; background: var(--green-soft); color: #315b4a; font-size: 13px; line-height: 1.5; }
+    .question { padding: 22px; border-radius: 15px; background: #302d29; color: white; }
+    .question .counter { color: #d6cfc7; font-size: 12px; }
+    .question h3 { margin: 10px 0 18px; font-size: 21px; line-height: 1.4; }
+    .answer-options { display: grid; grid-template-columns: repeat(2, 1fr); gap: 9px; }
+    .answer-options div { padding: 12px; border: 1px solid #5d5851; border-radius: 10px; color: #eee7df; font-size: 13px; }
+    .answer-options div.selected { border-color: #f09a74; background: #744632; color: white; }
+    .shortcut-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+    .shortcut { text-align: center; padding: 18px 8px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+    kbd { display: inline-grid; min-width: 34px; height: 34px; place-items: center; border: 1px solid #b8aea3; border-bottom-width: 3px; border-radius: 8px; background: var(--surface-2); font: 750 15px inherit; }
+    .shortcut span { display: block; margin-top: 9px; color: var(--muted); font-size: 11px; }
+    .review-card { padding: 22px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
+    .review-front { margin: 18px 0 10px; font-size: 18px; font-weight: 720; }
+    .review-back { color: var(--muted); line-height: 1.55; }
+    .source-chip { display: inline-block; margin-top: 14px; padding: 6px 9px; border-radius: 8px; background: var(--surface-2); color: var(--muted); font-size: 11px; }
+    .mini-bar { height: 7px; margin: 9px 0 14px; overflow: hidden; border-radius: 999px; background: #eee6dd; }
+    .mini-bar::after { content: ""; display: block; width: var(--w, 70%); height: 100%; border-radius: inherit; background: var(--accent); }
+    footer { display: flex; align-items: center; justify-content: center; border-top: 1px solid var(--line); background: #292622; color: #fff8f2; letter-spacing: .2px; font-size: 13px; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div class="brand"><div class="mark">A</div><div><strong>AnkiForge AI</strong><span>v0.16 learning intent preview</span></div></div>
+      <div class="header-actions"><button>文档能力</button><button>AI 设置</button><button class="primary">生成候选卡</button></div>
+    </header>
+    <main>
+      <nav>
+        <h2>Workflow</h2>
+        <div class="nav-item active"><span class="nav-num">1</span><span>Create</span></div>
+        <div class="nav-item"><span class="nav-num">2</span><span>Review</span></div>
+        <div class="nav-item"><span class="nav-num">3</span><span>Write</span></div>
+      </nav>
+      <section id="scene"></section>
+    </main>
+    <footer>Mock UI preview — no live Anki, Provider, or collection</footer>
+  </div>
+  <script>
+    const state = new URLSearchParams(location.search).get("state") || "01";
+    const zhSide = `<aside class="side"><div class="card"><div class="card-title"><h3>本次运行</h3><span class="tag green">本地规划</span></div><div class="status"><i class="dot"></i><div><b>材料已就绪</b><span>合成示例 · 无私人内容</span></div></div><div class="status"><i class="dot"></i><div><b>来源约束开启</b><span>事实与来源片段保持一致</span></div></div><div class="status"><i class="dot"></i><div><b>调用预算</b><span>规划阶段 0 Provider calls</span></div></div></div><div class="card"><div class="hint">安全边界</div><p style="font-size:13px;line-height:1.55;margin:8px 0 0">候选卡仍需人工审核、重复检查和最终确认。</p></div></aside>`;
+    const enSide = `<aside class="side"><div class="card"><div class="card-title"><h3>This run</h3><span class="tag green">Local plan</span></div><div class="status"><i class="dot"></i><div><b>Material ready</b><span>Synthetic demo · no private content</span></div></div><div class="status"><i class="dot"></i><div><b>Source grounded</b><span>Facts and chunks stay fixed</span></div></div><div class="status"><i class="dot"></i><div><b>Call budget</b><span>Planning uses 0 Provider calls</span></div></div></div><div class="card"><div class="hint">Safety boundary</div><p style="font-size:13px;line-height:1.55;margin:8px 0 0">Candidates still require review, duplicate checking, and final confirmation.</p></div></aside>`;
+    const scenes = {
+      "01": `<div class="scene-grid"><div class="content"><div class="eyebrow">Step 1 · 学习目标</div><h1>你想怎样学习这份材料？</h1><p class="lede">AnkiForge 先决定什么值得记住，再制作卡片。推荐只是起点，你可以覆盖。</p><div class="card"><div class="card-title"><h3>选择学习目标</h3><span class="tag">推荐：核心理解</span></div><div class="option-grid"><div class="option selected"><strong>核心理解</strong><span>抓住概念、定义和关键关系</span></div><div class="option"><strong>系统学习</strong><span>均衡覆盖材料结构</span></div><div class="option"><strong>考试复习</strong><span>优先公式、规则与易错点</span></div><div class="option"><strong>深入理解</strong><span>优先机制、因果和比较</span></div></div></div></div>${zhSide}</div>`,
+      "02": `<div class="scene-grid"><div class="content"><div class="eyebrow">Step 1 · 内容深度</div><h1>选择细节范围</h1><p class="lede">三档深度使用相同卡片硬上限；数量和深度彼此独立。</p><div class="card"><div class="card-title"><h3>Content Depth</h3><span class="hint">Hard cap · 12</span></div><div class="depths"><div class="depth"><b>Core · 核心</b><span class="hint">只保留必要知识点</span></div><div class="depth selected"><b>Standard · 标准</b><span class="hint">必要 + 重要知识点</span></div><div class="depth"><b>Detailed · 详细</b><span class="hint">加入有界可选细节</span></div></div><div class="callout" style="margin-top:16px">Core ⊆ Standard ⊆ Detailed，在同一 hard cap 内单调扩展。</div></div></div>${zhSide}</div>`,
+      "03": `<div class="scene-grid"><div class="content"><div class="eyebrow">Local plan · 推荐计划</div><h1>先审核要记住的知识点</h1><p class="lede">每个点都保留来源片段与模板路由；这里只展示合成假数据。</p><div class="card"><div class="plan-row"><span class="priority">E</span><div><b>能量转换的核心关系</b><small>来源片段 02 · concept</small></div><span class="tag green">必要</span></div><div class="plan-row"><span class="priority">E</span><div><b>输入与输出的比较维度</b><small>来源片段 04 · compare/contrast</small></div><span class="tag green">必要</span></div><div class="plan-row"><span class="priority">I</span><div><b>步骤顺序及其约束</b><small>来源片段 07 · process steps</small></div><span class="tag amber">重要</span></div><div class="plan-row"><span class="priority">I</span><div><b>常见误区的纠正规则</b><small>来源片段 09 · mistake/trap</small></div><span class="tag amber">重要</span></div></div></div>${zhSide}</div>`,
+      "04": `<div class="scene-grid"><div class="content"><div class="eyebrow">Optional · DeckStyle</div><h1>是否参考所选牌组的表达风格？</h1><p class="lede">默认关闭。明确开启后，只对所选牌组最多 20 条 note 做聚合统计。</p><div class="card"><div class="card-title"><h3>参考所选牌组风格</h3><div class="toggle"></div></div><div class="option"><strong>当前：关闭</strong><span>不会读取 collection。开启也不传递完整卡片正文，不修改旧卡。</span></div><div class="callout" style="margin-top:14px">Style 只能调整答案详略目标，不能改变事实、point ID 或 source chunk。</div></div></div>${zhSide}</div>`,
+      "05": `<div class="scene-grid"><div class="content"><div class="eyebrow">DeckStyle · Aggregate only</div><h1>所选牌组风格摘要</h1><p class="lede">合成预览：只展示统计结果，不含 note 正文、ID 或真实 collection 数据。</p><div class="card"><div class="card-title"><h3>“Synthetic Study Deck”</h3><div class="toggle on"></div></div><div class="hint">Sample size 20 / 20 maximum</div><div style="margin-top:16px"><b>Answer length · concise</b><div class="mini-bar" style="--w:72%"></div><b>Lists · occasional</b><div class="mini-bar" style="--w:36%"></div><b>Examples · common</b><div class="mini-bar" style="--w:61%"></div></div><div class="tag-row"><span class="tag">one direct sentence</span><span class="tag">light formatting</span><span class="tag green">aggregate-only</span></div></div></div>${zhSide}</div>`,
+      "06": `<div class="scene-grid"><div class="content"><div class="eyebrow">Experimental · Knowledge Gap</div><h1>用一次简短自评调整本次计划</h1><p class="lede">会话内、可跳过、不会保存。它不是能力测试，也不会进行 AI 评分。</p><div class="card"><div class="card-title"><h3>Knowledge Gap Preview</h3><span class="tag amber">实验性</span></div><p style="line-height:1.6">回答 3–5 个状态问题：已掌握、不确定、需要复习或未知。结果只在现有 hard cap 内调整优先级。</p><div class="tag-row"><span class="tag green">0 extra Provider calls</span><span class="tag">status only</span><span class="tag">not persisted</span></div><div style="display:flex;gap:10px;margin-top:18px"><button>跳过</button><button class="primary">开始自评</button></div></div></div>${zhSide}</div>`,
+      "07": `<div class="scene-grid"><div class="content"><div class="eyebrow">Self-assessment · 1 of 3</div><h1>选择你当前的复习状态</h1><p class="lede">合成问题，不收集答案文本，也不推断能力。</p><div class="question"><div class="counter">Mock self-check · source point 02</div><h3>对于“核心关系”这个来源知识点，你当前需要怎样复习？</h3><div class="answer-options"><div>已掌握</div><div>不确定</div><div class="selected">需要复习</div><div>未知 / 跳过</div></div></div></div>${zhSide}</div>`,
+      "08": `<div class="scene-grid"><div class="content"><div class="eyebrow">Gap result · status only</div><h1>本次计划已按自评调整</h1><p class="lede">知识点与来源没有变化；只调整优先级与本次生成数量。</p><div class="card"><div class="plan-row"><span class="priority">↑</span><div><b>核心关系</b><small>需要复习 · 提升优先级</small></div><span class="tag green">source 02</span></div><div class="plan-row"><span class="priority">—</span><div><b>比较维度</b><small>不确定 · 保持原优先级</small></div><span class="tag">source 04</span></div><div class="plan-row"><span class="priority">↓</span><div><b>补充背景</b><small>已掌握 · 本次跳过</small></div><span class="tag amber">source 08</span></div><div class="callout">5 statuses · 0 extra calls · not persisted</div></div></div>${zhSide}</div>`,
+      "09": `<div class="scene-grid"><div class="content"><div class="eyebrow">Review · Keyboard</div><h1>更快审核，不绕过安全门禁</h1><p class="lede">仅在审核列表获得焦点且没有文本框或编辑对话框激活时生效。</p><div class="card"><div class="shortcut-grid"><div class="shortcut"><kbd>K</kbd><span>保留 Keep</span></div><div class="shortcut"><kbd>D</kbd><span>丢弃 Discard</span></div><div class="shortcut"><kbd>E</kbd><span>编辑 Edit</span></div><div class="shortcut"><kbd>↑</kbd><span>上一张</span></div><div class="shortcut"><kbd>↓</kbd><span>下一张</span></div></div><div class="callout" style="margin-top:16px">文本输入、模态编辑、blocking 状态、duplicate gate 与 final confirmation 均受保护。</div></div></div>${zhSide}</div>`,
+      "10": `<div class="scene-grid"><div class="content"><div class="eyebrow">Review · Priority</div><h1>看见为什么这张卡值得复习</h1><p class="lede">优先级来自学习目标、深度和可选自评；它不是事实正确性评分。</p><div class="review-card"><div class="tag-row"><span class="tag green">↑ Needs review</span><span class="tag">Essential</span><span class="tag amber">Review required</span></div><div class="review-front">核心关系在该机制中起什么作用？</div><div class="review-back">Synthetic candidate answer — grounded to one fake source point for layout preview only.</div><span class="source-chip">Synthetic source · section 02</span><div style="display:flex;gap:10px;margin-top:18px"><button>丢弃</button><button>编辑</button><button class="primary">保留</button></div></div></div>${zhSide}</div>`,
+      "11": `<div class="scene-grid"><div class="content"><div class="eyebrow">Step 1 · Learning goal</div><h1>How do you want to learn this material?</h1><p class="lede">AnkiForge decides what is worth remembering before it makes cards. You can always override the recommendation.</p><div class="card"><div class="card-title"><h3>Choose a learning goal</h3><span class="tag">Recommended: Core</span></div><div class="option-grid"><div class="option selected"><strong>Core Understanding</strong><span>Concepts, definitions, and key relations</span></div><div class="option"><strong>Systematic Learning</strong><span>Balanced coverage across sections</span></div><div class="option"><strong>Exam Review</strong><span>Formulas, rules, and common traps</span></div><div class="option"><strong>Deep Understanding</strong><span>Mechanisms, causes, and comparisons</span></div></div></div></div>${enSide}</div>`,
+      "12": `<div class="scene-grid"><div class="content"><div class="eyebrow">Review · 2 of 6</div><h1>Review every candidate before writing</h1><p class="lede">Source evidence and priority are aids, never guarantees. Duplicate checking and final confirmation remain required.</p><div class="review-card"><div class="tag-row"><span class="tag green">Essential</span><span class="tag">Source grounded</span><span class="tag amber">Needs review</span></div><div class="review-front">What single relationship does this synthetic point express?</div><div class="review-back">A concise mock answer showing the selected detail target with synthetic layout data only.</div><span class="source-chip">Synthetic material · section 04</span><div style="display:flex;gap:10px;margin-top:18px"><button>Discard</button><button>Edit</button><button class="primary">Keep</button></div></div></div>${enSide}</div>`
+    };
+    document.getElementById("scene").innerHTML = scenes[state] || scenes["01"];
+    if (state === "09" || state === "10" || state === "12") {
+      document.querySelectorAll(".nav-item").forEach((node, index) => node.classList.toggle("active", index === 1));
+    }
+  </script>
+</body>
+</html>

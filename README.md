@@ -1,8 +1,8 @@
 # AnkiForge AI
 
-## v0.15.0 候选：更稳的核心，更简单的审核
+## v0.16.0：先决定学什么，再制作卡片
 
-v0.15.0 release candidate 在 v0.14.1 文档引擎上加入纯 Python workbench application core、诚实的来源证据、`ready / review / blocked` 三态质量反馈、本地近重复提示和严格白名单的非敏感偏好，并采用温和木炭色与柔和橙色视觉。主流程仍是简单的 Create → Review → Write；只有用户点击 Generate 后材料才会发送给其配置的 Provider，所有候选卡仍须人工审核、collection 查重和最终确认。
+v0.16.0 先根据四种学习目标和三档内容深度，确定材料中值得记忆的知识点，再制作卡片。语义覆盖、十种安全模板族、可选 DeckStyle 摘要、实验性 Knowledge Gap Preview 和审核快捷键均保持来源约束、人工审核与最终确认边界。
 
 把自己的学习材料变成可审核、可安全写入的 Anki 卡片。
 
@@ -12,7 +12,7 @@ v0.15.0 release candidate 在 v0.14.1 文档引擎上加入纯 Python workbench 
 
 AnkiForge AI 是一个本地优先、中文优先的 AI 制卡工作台。你提供材料、选择学习目标，AI 只生成候选卡；本地质量检查和人工审核完成后，插件才会进入重复检查、写入预览和最终确认。
 
-当前公开发布基线仍是 `v0.14.1`；本分支版本为 `v0.15.0` release candidate，尚未因代码完成而自动获得合并或发布授权。
+当前版本为 `v0.16.0`。本仓库中的完成状态不代表已自动发布到 AnkiWeb；发布仍需单独授权和真实 Anki 验收。
 
 ## 快速安装
 
@@ -52,6 +52,9 @@ git clone https://github.com/Gzx-070829/Ankiforge-ai.git
 - DeepSeek 与 OpenAI-compatible Provider；AI 设置留在独立 Modal
 - `concept`、`definition`、`exam`、`quick_review`、`compare_contrast`、`process_steps`、`formula_rule` 和 `mistake_trap` 八种公开模式；Cloze 仅保留内部 fail-closed 兼容检查，当前 UI 不开放
 - 模板感知的生成提示，以及卡片数量、答案长度和输出语言控制
+- 四种学习目标、Core / Standard / Detailed 三档深度，以及来源约束的知识规划与语义覆盖
+- 默认关闭的 DeckStyle：仅汇总所选牌组最多 20 条 note，不读取完整卡片正文，也不修改旧卡
+- 实验性的会话内 Knowledge Gap Preview：由用户自评影响本次计划，不是客观测量，也不持久化
 - 完全本地、确定性的 card-quality 检查，统一使用 `ready / review / blocked`，并由版本化多学科 benchmark 做回归验证
 - 安全、有限的来源证据，以及不会自动删除候选卡的本地近重复提示；Anki collection 查重仍是写入前门禁
 - pending → 编辑/复制/还原 → 保留/丢弃的 Review 工作台
@@ -82,6 +85,8 @@ git clone https://github.com/Gzx-070829/Ankiforge-ai.git
 - [卡片模式与模板](docs/card_modes_and_templates.md)
 - [卡片质量系统](docs/card_quality_system.md)
 - [卡片质量、来源证据与偏好边界](docs/card_quality_and_source_evidence.md)
+- [v0.16 学习目标与质量](docs/v0_16_learning_intent_quality.md)
+- [学习目标](docs/learning_goals.md) · [内容深度](docs/content_depth.md) · [Knowledge Gap Preview](docs/knowledge_gap_preview.md)
 - [v0.15 温和木炭色与柔和橙色视觉说明](docs/visual_design_v0_15.md)
 - [审核工作台](docs/review_workbench.md)
 - [字段映射](docs/field_mapping.md)

@@ -10,7 +10,6 @@ import ankiforge_ai
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
-EXPECTED_VERSION = "0.15.0"
 
 
 class RecordingDialog:
@@ -30,20 +29,24 @@ class Pr26ReleaseMetadataAndLifecycleTests(unittest.TestCase):
             )
         )
 
-        self.assertEqual(ankiforge_ai.__version__, EXPECTED_VERSION)
-        self.assertEqual(manifest["version"], EXPECTED_VERSION)
-        self.assertEqual(manifest["human_version"], EXPECTED_VERSION)
+        expected_version = manifest["version"]
+        self.assertEqual(ankiforge_ai.__version__, expected_version)
+        self.assertEqual(manifest["human_version"], expected_version)
         for relative_path in (
             "README.md",
             "README.en.md",
-            "docs/release_notes_v0_15.md",
-            "docs/ankiweb_description_v0_15.md",
         ):
             with self.subTest(path=relative_path):
                 content = (REPOSITORY_ROOT / relative_path).read_text(encoding="utf-8")
-                self.assertIn(EXPECTED_VERSION, content)
+                self.assertIn(expected_version, content)
 
     def test_tracked_package_uses_the_same_runtime_version(self):
+        manifest = json.loads(
+            (REPOSITORY_ROOT / "ankiforge_ai" / "manifest.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        expected_version = manifest["version"]
         package_path = REPOSITORY_ROOT / "dist" / "ankiforge_ai.ankiaddon"
 
         with zipfile.ZipFile(package_path, mode="r") as archive:
@@ -52,9 +55,9 @@ class Pr26ReleaseMetadataAndLifecycleTests(unittest.TestCase):
             )
             package_entry = archive.read("__init__.py").decode("utf-8")
 
-        self.assertEqual(package_manifest["version"], EXPECTED_VERSION)
-        self.assertEqual(package_manifest["human_version"], EXPECTED_VERSION)
-        self.assertIn(f'__version__ = "{EXPECTED_VERSION}"', package_entry)
+        self.assertEqual(package_manifest["version"], expected_version)
+        self.assertEqual(package_manifest["human_version"], expected_version)
+        self.assertIn(f'__version__ = "{expected_version}"', package_entry)
 
     def test_existing_menu_action_prevents_duplicate_registration(self):
         class FakeSignal:

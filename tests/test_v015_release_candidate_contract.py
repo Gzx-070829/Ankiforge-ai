@@ -1,28 +1,15 @@
-import json
 from pathlib import Path
 import unittest
-
-import ankiforge_ai
 
 
 VERSION = "0.15.0"
 
 
 class V015ReleaseCandidateContractTests(unittest.TestCase):
-    def test_runtime_manifest_and_candidate_documents_use_one_version(self):
-        manifest = json.loads(
-            self.read("ankiforge_ai/manifest.json")
-        )
-
-        self.assertEqual(ankiforge_ai.__version__, VERSION)
-        self.assertEqual(manifest["version"], VERSION)
-        self.assertEqual(manifest["human_version"], VERSION)
+    def test_historical_candidate_documents_preserve_the_v015_claim(self):
         for path in (
-            "README.md",
-            "README.en.md",
             "docs/release_notes_v0_15.md",
             "docs/ankiweb_description_v0_15.md",
-            "docs/manual_anki_acceptance.md",
         ):
             with self.subTest(path=path):
                 self.assertIn(VERSION, self.read(path))
