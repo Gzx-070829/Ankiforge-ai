@@ -92,7 +92,7 @@
 - [ ] 在独立 profile/test deck 中确认 v0.14.1 的原生格式、多文件队列、独立失败、可选 backend 缺失提示和 PDF fallback。
 - [ ] 确认导入不会调用 Provider；手工粘贴仍是 legacy one-call 路径，导入文档才使用有界 intelligence。
 - [ ] 确认实际进度依次显示规划、生成分组、质量/修复、覆盖检查、去重与终态；新 run 或关闭窗口后旧进度不得覆盖 UI。
-- [ ] 确认 Fast/Standard/Deep 预算、显式确认、失败 chunk 的显式 retry、source chips、review/duplicate/final-write gates；retry 期间也应显示分组与后处理阶段，并继续受同一调用/卡片上限约束。
+- [ ] 确认 Fast/Standard/Deep 预算、显式确认、source chips、review/duplicate/final-write gates；**user-confirmed failed-chunk-only retry** 只重试失败 chunk，期间仍显示分组与后处理阶段，并消耗 **original run's remaining global call/card budget**。
 
 ## Generate 与 Review
 
@@ -143,7 +143,7 @@
 4. [ ] 重启 Anki、禁用再启用插件后，Tools 菜单中不出现重复入口。
 5. [ ] legacy config 中的 API key/token/secret/bearer/password 不会进入当前 AI Settings，也不能通过 legacy save 写回磁盘。
 6. [ ] 公共 UI 不显示 Cloze 模式；现有 Cloze 兼容检查保持 fail-closed，且不创建或修改 note type/field。
-7. [ ] 失败、timeout 或 429 不会自动 retry；只有用户再次点击 Generate 才开始新请求。
+7. [ ] 失败、timeout 或 429 不会自动或在传输层 retry；部分失败时可由用户另行确认只重试失败 chunk，并继续受原运行剩余的全局调用/卡片预算约束。再次点击 Generate 才会开始新的完整运行。
 8. [ ] Endpoint 提示按风险分类并要求本次会话确认；不要把它验收为完整 SSRF 防护。
 
 ## Home entry and native window experience
@@ -170,7 +170,7 @@
 - [ ] **four-goal switching**：依次选择四种目标；确认推荐可见、**recommendation override** 生效，且相同材料的 **plan difference** 与目标语义一致。
 - [ ] **Core / Standard / Detailed**：在 **same hard cap** 下确认点集单调增加；单独修改卡片数量时观察 **count changes without depth changes**。
 - [ ] **DeckStyle default-off**：默认不读取 collection；明确启用后只读 **exact selected deck**，执行 **20-note cap**、只显示聚合结果并验证 **no note mutation**；读取异常触发 **DeckStyle failure fallback**。
-- [ ] **Gap skip**：跳过时原计划不变；启用时仅显示 **three-to-five questions**，用户状态产生可解释的 **Gap plan influence**，全过程 **zero extra Provider calls**，异常触发 **Gap failure fallback**。
+- [ ] **Gap skip**：跳过时原计划不变；启用时显示 **up to three by default**，若 **one or two when fewer meaningful essential points exist**，且 **never more than five**。用户状态产生可解释的 **Gap plan influence**，全过程 **zero extra Provider calls**，异常触发 **Gap failure fallback**。
 - [ ] **K / D / E / ↑ / ↓**：在 Review 列表逐个验证；输入框与编辑对话框中执行 **text/edit-dialog guard**，不得误保留、误丢弃或误导航。
 - [ ] **close during generation**：关闭窗口后回调不得复活 UI；较旧请求的 **stale callback** 不得覆盖当前计划或候选卡。
 - [ ] 来源片段与 point ID 保持一致；Style 只能改变答案详略目标，不能改变事实或来源。

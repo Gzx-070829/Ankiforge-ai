@@ -2745,11 +2745,15 @@ class CardMakerPanel(QWidget):
             and self.session.quality_for_candidate(card.id).is_blocking
         )
         try:
+            coverage_points = (
+                *run.plan.points,
+                *run.plan.omitted_essential_points,
+            )
             report = assess_generation_coverage(
-                run.plan.points,
+                coverage_points,
                 cards,
                 section_ids=tuple(
-                    dict.fromkeys(point.section_id for point in run.plan.points)
+                    dict.fromkeys(point.section_id for point in coverage_points)
                 ),
                 max_cards=run.plan.learning_intent.card_count.hard_max,
                 review_decisions=decisions,

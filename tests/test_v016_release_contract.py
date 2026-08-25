@@ -107,7 +107,13 @@ class V016ReleaseContractTests(unittest.TestCase):
         ):
             self.assertIn(required, release)
         self.assertIn("not objective measurement", release)
-        self.assertIn("retry is not implemented", release)
+        for required in (
+            "automatic and transport-level retry are not implemented",
+            "user-confirmed failed-chunk-only retry",
+            "original run's remaining global call/card budget",
+        ):
+            self.assertIn(required, release)
+        self.assertNotIn("failed-chunk retry is not implemented", release)
 
         deck_style = self.read("docs/deck_style_profile.md").casefold()
         for required in (
@@ -123,11 +129,25 @@ class V016ReleaseContractTests(unittest.TestCase):
         for required in (
             "session-only self-assessment",
             "not objective measurement",
-            "three to five",
+            "up to three by default",
+            "one or two when fewer meaningful essential points exist",
+            "never more than five",
             "zero extra provider calls",
             "not persisted",
         ):
             self.assertIn(required, gap)
+
+        cost = self.read("docs/ai_cost_and_call_budget.md").casefold()
+        for required in (
+            "automatic and transport-level retry are not implemented",
+            "user-confirmed failed-chunk-only retry",
+            "original run's remaining global call/card budget",
+        ):
+            self.assertIn(required, cost)
+        self.assertNotIn(
+            "automatic retry and failed-chunk retry are not implemented",
+            cost,
+        )
 
         ankiweb = self.read("docs/ankiweb_description_v0_16.md").casefold()
         for required in (
@@ -143,10 +163,13 @@ class V016ReleaseContractTests(unittest.TestCase):
             "pdf",
             "fallback",
             "not ocr",
-            "retry is not implemented",
+            "automatic and transport-level retry are not implemented",
+            "user-confirmed failed-chunk-only retry",
+            "original run's remaining global call/card budget",
             "cloze is not implemented",
         ):
             self.assertIn(required, ankiweb)
+        self.assertNotIn("**retry is not implemented**", ankiweb)
 
     def test_manual_anki_acceptance_has_all_v016_safety_scenarios(self):
         acceptance = self.read("docs/manual_anki_acceptance.md").casefold()
@@ -163,10 +186,14 @@ class V016ReleaseContractTests(unittest.TestCase):
             "no note mutation",
             "deckstyle failure fallback",
             "gap skip",
-            "three-to-five questions",
+            "up to three by default",
+            "one or two when fewer meaningful essential points exist",
+            "never more than five",
             "gap plan influence",
             "zero extra provider calls",
             "gap failure fallback",
+            "user-confirmed failed-chunk-only retry",
+            "original run's remaining global call/card budget",
             "k / d / e / ↑ / ↓",
             "text/edit-dialog guard",
             "close during generation",

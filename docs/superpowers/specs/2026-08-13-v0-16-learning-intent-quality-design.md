@@ -1,8 +1,8 @@
 # AnkiForge AI v0.16.0 — Learning Intent & Quality Completion Design
 
-**Status:** Proposed for implementation review  
-**Date:** 2026-08-13  
-**Base:** `main` at `301c7cbecc1735ac0dfaa4912038d51fbc56a2fb`  
+**Status:** Proposed for implementation review
+**Date:** 2026-08-13
+**Base:** `main` at `301c7cbecc1735ac0dfaa4912038d51fbc56a2fb`
 **Candidate branch:** `v0.16.0-pr28-learning-intent-quality-completion`
 
 ## 1. Product outcome

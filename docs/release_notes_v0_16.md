@@ -7,7 +7,7 @@ v0.16.0 changes the order of work: AnkiForge first decides what is worth remembe
 - **Fully implemented:** goal/depth planning, semantic coverage, ten safe families, and guarded shortcuts.
 - **Implemented with limitations:** selected-deck-only 20-note aggregate-only DeckStyle. It is default-off and never mutates the collection.
 - **Experimental:** local session-only Knowledge Gap Preview based on user self-assessment. It is not objective measurement and is not persisted.
-- **Deferred from v0.16:** AI diagnostic grading, persistent mastery, RAG, OCR, and Cloze. Automatic retry is not implemented; failed-chunk retry is not implemented.
+- **Deferred from v0.16:** AI diagnostic grading, persistent mastery, RAG, OCR, and Cloze. Automatic and transport-level retry are not implemented. A user-confirmed failed-chunk-only retry is implemented for partial failures; it stays inside the original generation run and consumes the original run's remaining global call/card budget.
 
 The ten safe families are concept, definition, exam, quick review, compare/contrast, process steps, formula/rule, mistake/trap, code understanding, and table relationship. All remain source-grounded; style changes detail targets, not facts or source identity.
 

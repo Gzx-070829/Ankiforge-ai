@@ -1595,6 +1595,112 @@ class V016GenerationIntegrationTests(unittest.TestCase):
         self.assertIn("incomplete", panel.review_coverage_label.text())
         self.assertEqual(run.call_budget.call_count, 0)
 
+    def test_kept_card_under_binding_cap_leaves_omitted_essential_uncovered(self):
+        from ankiforge_ai.intelligence import (
+            CardCountPreference,
+            ContentDepth,
+            CoverageStatus,
+            IntelligenceLevel,
+            LearningGoal,
+            LearningIntent,
+            create_generation_run,
+        )
+        from ankiforge_ai.intelligence.planning import (
+            KnowledgePlan,
+            OmittedKnowledgePointRecord,
+        )
+        from ankiforge_ai.ui.beginner_flow_models import (
+            BeginnerAICardDraft,
+            BeginnerFlowSession,
+        )
+        from tests.test_knowledge_gap_v016 import _point
+
+        selected = _point(1)
+        capped_out = _point(2)
+        omitted = OmittedKnowledgePointRecord(
+            knowledge_point_id=capped_out.point_id,
+            section_id=capped_out.section_id,
+            source_chunk_ids=capped_out.source_chunk_ids,
+            learning_goal=capped_out.learning_goal,
+            priority=capped_out.priority,
+            coverage_status=CoverageStatus.MISSING,
+            reason_code="hard_cap_omitted",
+        )
+        plan = KnowledgePlan(
+            plan_id="plan-1234567890abcdef",
+            document_id="document-binding-cap",
+            source="local",
+            chunk_ids=(*selected.source_chunk_ids, *capped_out.source_chunk_ids),
+            points=(selected,),
+            learning_intent=LearningIntent(
+                LearningGoal.CORE_UNDERSTANDING,
+                ContentDepth.STANDARD,
+                CardCountPreference(1, 1, 1),
+            ),
+            omitted_essential_points=(omitted,),
+        )
+        run = create_generation_run(
+            run_id="run-1234567890abcdef",
+            request_id=1,
+            document_id=plan.document_id,
+            document_hash="a" * 64,
+            document_snapshot={},
+            settings_snapshot={},
+            chunk_ids=plan.chunk_ids,
+            level=IntelligenceLevel.FAST,
+        )
+        run = replace(run, plan=plan)
+        session = BeginnerFlowSession()
+        session.update_material("Grounded source material")
+        session.apply_ai_candidate_card_drafts((
+            BeginnerAICardDraft(
+                id="draft-1",
+                front="Question?",
+                back="Answer.",
+                source_excerpt="Grounded source material",
+                source_candidate_id="card-1234567890abcdef",
+                knowledge_point_id=selected.point_id,
+            ),
+        ))
+        card_id = session.candidate_card_previews[0].id
+        session.set_candidate_review_decision(card_id, "looks_good")
+
+        panel = object.__new__(self.panel_module.CardMakerPanel)
+        panel.session = session
+        panel._last_intelligence_run = run
+        panel._review_context_by_candidate_id = {
+            card_id: {
+                "point_id": selected.point_id,
+                "section_id": selected.section_id,
+            }
+        }
+        panel._review_coverage_report = None
+        panel.review_coverage_label = _Label()
+        panel._set_status_role = (
+            lambda label, role: label.setProperty("role", role)
+        )
+        panel.t = lambda key, **values: (
+            f"kept={values['kept']} uncovered={values['uncovered']}"
+            if key == "review_coverage_summary"
+            else "Core coverage is now incomplete"
+        )
+
+        panel._update_review_coverage()
+
+        report = panel._review_coverage_report
+        self.assertIsNotNone(report)
+        point_ids = tuple(
+            result.knowledge_point_id for result in report.point_results
+        )
+        self.assertIn(omitted.point_id, point_ids)
+        self.assertIs(report.point(selected.point_id).status, CoverageStatus.COVERED)
+        self.assertIs(report.point(omitted.point_id).status, CoverageStatus.MISSING)
+        self.assertIn(omitted.point_id, report.missing_high_priority_point_ids)
+        self.assertIn(omitted.section_id, report.uncovered_section_ids)
+        self.assertEqual(panel.review_coverage_label.properties["role"], "warning")
+        self.assertIn("kept=1 uncovered=1", panel.review_coverage_label.text())
+        self.assertEqual(run.call_budget.call_count, 0)
+
     def test_gap_question_rows_are_bounded_one_to_five_and_close_paths_clear(self):
         source = (Path(__file__).parents[1] / "ankiforge_ai" / "ui" / "knowledge_gap_dialog.py").read_text(encoding="utf-8")
         tree = ast.parse(source)
