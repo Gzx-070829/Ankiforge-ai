@@ -91,18 +91,37 @@ class KnowledgeGapV016Tests(unittest.TestCase):
         self.assertEqual(knowledge_gap_status_payload(assessment), {"point-0000000000000001": "uncertain"})
         self.assertNotIn("prompt", repr(assessment).casefold())
 
+    def test_assessment_identity_rejects_statuses_from_another_plan_session(self):
+        plan = _plan()
+        assessment = KnowledgeGapAssessment.for_plan(
+            plan,
+            ((plan.points[0].point_id, KnowledgeStatus.UNCERTAIN),),
+        )
+        other_plan = replace(
+            plan,
+            plan_id="plan-fedcba9876543210",
+            document_id="document-2",
+        )
+
+        with self.assertRaisesRegex(ValueError, "session"):
+            apply_knowledge_gap_assessment(other_plan, assessment)
+        self.assertNotIn(assessment.session_id, repr(assessment))
+
     def test_adjustment_uses_exact_five_point_rules_without_mutating_plan(self):
         plan = _plan()
         original_plan = replace(plan)
         point_ids = tuple(point.point_id for point in plan.points)
         mastered_one, mastered_two, uncertain, review_one, review_two = point_ids
-        assessment = KnowledgeGapAssessment((
-            (mastered_one, KnowledgeStatus.MASTERED),
-            (mastered_two, KnowledgeStatus.MASTERED),
-            (uncertain, KnowledgeStatus.UNCERTAIN),
-            (review_one, KnowledgeStatus.NEEDS_REVIEW),
-            (review_two, KnowledgeStatus.NEEDS_REVIEW),
-        ))
+        assessment = KnowledgeGapAssessment.for_plan(
+            plan,
+            (
+                (mastered_one, KnowledgeStatus.MASTERED),
+                (mastered_two, KnowledgeStatus.MASTERED),
+                (uncertain, KnowledgeStatus.UNCERTAIN),
+                (review_one, KnowledgeStatus.NEEDS_REVIEW),
+                (review_two, KnowledgeStatus.NEEDS_REVIEW),
+            ),
+        )
         adjustment = apply_knowledge_gap_assessment(plan, assessment)
         original_by_id = {point.point_id: point for point in plan.points}
         by_id = {point.point_id: point for point in adjustment.adjusted_plan.points}
@@ -144,7 +163,10 @@ class KnowledgeGapV016Tests(unittest.TestCase):
         ))
         adjustment = apply_knowledge_gap_assessment(
             over_cap,
-            KnowledgeGapAssessment(((over_cap.points[2].point_id, KnowledgeStatus.UNCERTAIN),)),
+            KnowledgeGapAssessment.for_plan(
+                over_cap,
+                ((over_cap.points[2].point_id, KnowledgeStatus.UNCERTAIN),),
+            ),
         )
         counts = tuple(point.desired_card_count for point in adjustment.adjusted_plan.points)
         self.assertEqual(counts, (2, 2, 1, 0, 0))
@@ -158,7 +180,13 @@ class KnowledgeGapV016Tests(unittest.TestCase):
         empty = build_diagnostic_questions(replace(plan, points=()), max_questions=5)
         self.assertEqual(empty, ())
         with self.assertRaises(ValueError):
-            apply_knowledge_gap_assessment(plan, KnowledgeGapAssessment((("point-ffffffffffffffff", KnowledgeStatus.UNKNOWN),)))
+            apply_knowledge_gap_assessment(
+                plan,
+                KnowledgeGapAssessment.for_plan(
+                    plan,
+                    (("point-ffffffffffffffff", KnowledgeStatus.UNKNOWN),),
+                ),
+            )
         with self.assertRaises(ValueError):
             build_diagnostic_questions(plan, max_questions=6)
         with self.assertRaises(ValueError):
@@ -180,7 +208,10 @@ class KnowledgeGapV016Tests(unittest.TestCase):
             CardCountPreference(3, 5, 5),
         )
         plan = build_imported_knowledge_plan((result,), learning_intent=intent)
-        assessment = KnowledgeGapAssessment(((plan.points[0].point_id, KnowledgeStatus.NEEDS_REVIEW),))
+        assessment = KnowledgeGapAssessment.for_plan(
+            plan,
+            ((plan.points[0].point_id, KnowledgeStatus.NEEDS_REVIEW),),
+        )
         run = build_imported_generation_run(
             (result,), generation_settings=GenerationSettings(card_mode="auto"),
             level="standard", request_id=1, learning_intent=intent,
@@ -191,12 +222,30 @@ class KnowledgeGapV016Tests(unittest.TestCase):
             {plan.points[0].point_id: "needs_review"},
         )
         self.assertNotIn("Grounded", repr(run.settings_snapshot))
+        stale_plan = replace(
+            plan,
+            plan_id="plan-fedcba9876543210",
+            document_id="batch-stale",
+        )
+        stale_assessment = KnowledgeGapAssessment.for_plan(
+            stale_plan,
+            ((plan.points[0].point_id, KnowledgeStatus.NEEDS_REVIEW),),
+        )
+        with self.assertRaisesRegex(ValueError, "session"):
+            build_imported_generation_run(
+                (result,), generation_settings=GenerationSettings(card_mode="auto"),
+                level="standard", request_id=1, learning_intent=intent,
+                plan_override=plan, gap_assessment=stale_assessment,
+            )
         with self.assertRaises(ValueError):
             build_imported_generation_run(
                 (result,), generation_settings=GenerationSettings(card_mode="auto"),
                 level="standard", request_id=1, learning_intent=intent,
                 plan_override=plan,
-                gap_assessment=KnowledgeGapAssessment((("point-ffffffffffffffff", KnowledgeStatus.UNKNOWN),)),
+                gap_assessment=KnowledgeGapAssessment.for_plan(
+                    plan,
+                    (("point-ffffffffffffffff", KnowledgeStatus.UNKNOWN),),
+                ),
             )
 
 

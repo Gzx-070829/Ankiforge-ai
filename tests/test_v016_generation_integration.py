@@ -560,8 +560,9 @@ class V016GenerationIntegrationTests(unittest.TestCase):
         )
         original_snapshot = replace(base_plan)
         mastered_id = base_plan.points[0].point_id
-        assessment = KnowledgeGapAssessment(
-            ((mastered_id, KnowledgeStatus.MASTERED),)
+        assessment = KnowledgeGapAssessment.for_plan(
+            base_plan,
+            ((mastered_id, KnowledgeStatus.MASTERED),),
         )
         adjusted = apply_knowledge_gap_assessment(base_plan, assessment)
         skipped = apply_knowledge_gap_assessment(base_plan, None)
@@ -1371,6 +1372,92 @@ class V016GenerationIntegrationTests(unittest.TestCase):
         panel._selected_deck = lambda: SimpleNamespace(id=8, name="Target")
         update(panel)
         self.assertTrue(panel.deck_style_btn.enabled)
+
+    def test_document_queue_change_clears_plan_bound_gap_state(self):
+        calls = []
+        panel = SimpleNamespace(
+            session=SimpleNamespace(
+                mark_document_queue_changed=lambda: calls.append("session")
+            ),
+            _intelligent_generation_controller=SimpleNamespace(
+                invalidate=lambda: calls.append("controller")
+            ),
+            _active_provider_generation_adapter=object(),
+            _last_intelligence_run=object(),
+            retry_failed_generation_btn=_Toggle(True),
+            _knowledge_gap_assessment=object(),
+            _knowledge_gap_adjustment=object(),
+            _clear_generated_state=lambda: calls.append("generated"),
+        )
+
+        self.panel_module.CardMakerPanel._invalidate_generation_for_document_queue_change(
+            panel
+        )
+
+        self.assertIsNone(panel._knowledge_gap_assessment)
+        self.assertIsNone(panel._knowledge_gap_adjustment)
+        self.assertEqual(calls, ["session", "controller", "generated"])
+
+    def test_plan_preview_ignores_and_clears_a_stale_gap_adjustment(self):
+        from ankiforge_ai.intelligence import (
+            IntelligenceLevel,
+            KnowledgeGapAssessment,
+            KnowledgeStatus,
+            LearningGoal,
+            apply_knowledge_gap_assessment,
+            estimate_generation,
+            learning_intent_from_settings,
+        )
+        from ankiforge_ai.pipeline.generation_settings import GenerationSettings
+        from ankiforge_ai.ui.universal_document_generation_adapter import (
+            build_imported_knowledge_plan,
+        )
+
+        result = self._worker_result()
+        result = replace(
+            result,
+            estimates=tuple(
+                estimate_generation(
+                    result.analysis,
+                    result.chunks,
+                    level=level,
+                )
+                for level in IntelligenceLevel
+            ),
+        )
+        settings = GenerationSettings(card_mode="auto", card_count="fewer")
+        current_intent = learning_intent_from_settings(settings)
+        stale_intent = replace(current_intent, goal=LearningGoal.EXAM_REVIEW)
+        stale_plan = build_imported_knowledge_plan(
+            (result,), learning_intent=stale_intent
+        )
+        assessment = KnowledgeGapAssessment.for_plan(
+            stale_plan,
+            ((stale_plan.points[0].point_id, KnowledgeStatus.UNCERTAIN),),
+        )
+        stale_adjustment = apply_knowledge_gap_assessment(
+            stale_plan,
+            assessment,
+        )
+        label = _Label("stale summary")
+        panel = SimpleNamespace(
+            _document_import_queue=SimpleNamespace(successful_results=(result,)),
+            _current_generation_settings=lambda: settings,
+            _current_intelligence_level=lambda: IntelligenceLevel.FAST,
+            _knowledge_gap_assessment=assessment,
+            _knowledge_gap_adjustment=stale_adjustment,
+            _deck_style_profile=self.panel_module.DeckStyleProfile(),
+            _current_intelligence_estimate_view=None,
+            language="en",
+            plan_detail_label=label,
+            t=lambda key, **_values: "fresh summary",
+        )
+
+        self.panel_module.CardMakerPanel._update_learning_plan_preview(panel)
+
+        self.assertEqual(label.text(), "fresh summary")
+        self.assertIsNone(panel._knowledge_gap_assessment)
+        self.assertIsNone(panel._knowledge_gap_adjustment)
 
     def test_imported_run_snapshot_stays_frozen_after_ui_controls_change(self):
         from ankiforge_ai.intelligence import IntelligenceLevel, LearningGoal

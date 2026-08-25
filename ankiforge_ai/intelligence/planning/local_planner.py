@@ -158,8 +158,8 @@ def build_local_knowledge_plan(
     if intent.goal is LearningGoal.SYSTEMATIC_LEARNING:
         eligible.sort(
             key=lambda candidate: (
-                candidate.section_round,
                 _PRIORITY_RANK[candidate.priority],
+                candidate.section_round,
                 -candidate.score,
                 candidate.chunk.sequence,
                 _stable_point_id(document.document_id, candidate),

@@ -542,7 +542,8 @@ def _knowledge_gap_outcome(plan):
         point for point in points if point.point_id not in {mastered.point_id, review.point_id}
     )[:3]
     assessed = (mastered, review, *remaining)
-    assessment = KnowledgeGapAssessment(
+    assessment = KnowledgeGapAssessment.for_plan(
+        plan,
         (
             (mastered.point_id, KnowledgeStatus.MASTERED),
             (review.point_id, KnowledgeStatus.NEEDS_REVIEW),

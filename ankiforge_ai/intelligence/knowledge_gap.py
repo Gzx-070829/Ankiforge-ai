@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -30,6 +31,23 @@ _PROMPT_STEMS = {
     "exam": "Review the exam topic {title} and select your current review status.",
     "fact": "Review the fact {title} and select your current review status.",
 }
+
+
+def _knowledge_gap_session_id(plan: KnowledgePlan) -> str:
+    point_ids = tuple(sorted(point.point_id for point in plan.points))
+    digest = hashlib.sha256(
+        "\x1f".join(
+            (
+                plan.document_id,
+                plan.source,
+                plan.planning_version,
+                repr(plan.learning_intent.to_safe_dict()),
+                *plan.chunk_ids,
+                *point_ids,
+            )
+        ).encode("utf-8")
+    ).hexdigest()[:16]
+    return f"gap-session-{digest}"
 
 
 class KnowledgeStatus(str, Enum):
@@ -67,6 +85,7 @@ class DiagnosticQuestion:
 @dataclass(frozen=True, repr=False)
 class KnowledgeGapAssessment:
     statuses: tuple[tuple[str, KnowledgeStatus], ...] = ()
+    session_id: str = ""
 
     def __post_init__(self) -> None:
         if isinstance(self.statuses, (str, bytes)):
@@ -88,7 +107,28 @@ class KnowledgeGapAssessment:
             normalized.append((point_id, status))
         if len({point_id for point_id, _ in normalized}) != len(normalized):
             raise ValueError("status entries must not repeat a point ID")
+        if (
+            not isinstance(self.session_id, str)
+            or (
+                self.session_id
+                and not re.fullmatch(r"gap-session-[a-f0-9]{16}", self.session_id)
+            )
+        ):
+            raise ValueError("session_id must be an opaque plan-session identifier")
         object.__setattr__(self, "statuses", tuple(normalized))
+
+    @classmethod
+    def for_plan(cls, plan: KnowledgePlan, statuses=()):
+        if not isinstance(plan, KnowledgePlan):
+            raise TypeError("plan must be a KnowledgePlan")
+        return cls(tuple(statuses), _knowledge_gap_session_id(plan))
+
+    def belongs_to(self, plan: KnowledgePlan) -> bool:
+        if not isinstance(plan, KnowledgePlan):
+            raise TypeError("plan must be a KnowledgePlan")
+        return bool(self.session_id) and self.session_id == _knowledge_gap_session_id(
+            plan
+        )
 
     def __repr__(self) -> str:
         return f"KnowledgeGapAssessment(status_count={len(self.statuses)})"
@@ -175,6 +215,8 @@ def apply_knowledge_gap_assessment(
         raise TypeError("assessment must be a KnowledgeGapAssessment or None")
     if not assessment.statuses:
         return KnowledgeGapAdjustment(plan, plan, (), assessment)
+    if not assessment.belongs_to(plan):
+        raise ValueError("knowledge gap assessment session does not match the plan")
 
     status_by_id = dict(assessment.statuses)
     known_ids = {point.point_id for point in plan.points}

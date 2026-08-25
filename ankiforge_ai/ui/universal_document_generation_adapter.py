@@ -688,6 +688,12 @@ def build_imported_generation_run(
             plan_override, selected, learning_intent=resolved_intent
         )
     )
+    if (
+        gap_assessment is not None
+        and gap_assessment.statuses
+        and not gap_assessment.belongs_to(plan)
+    ):
+        raise ValueError("gap_assessment session does not match the plan")
     if gap_assessment is not None and not set(
         knowledge_gap_status_payload(gap_assessment)
     ).issubset({point.point_id for point in plan.points}):
@@ -771,18 +777,26 @@ def build_imported_knowledge_plan(
         )
         for result in selected
     )
-    all_points = tuple(
-        replace(
-            point,
-            section_id=_batch_section_id(
-                result.document.document_id,
-                point.section_id,
-            ),
+    batch_points_by_source = tuple(
+        tuple(
+            replace(
+                point,
+                section_id=_batch_section_id(
+                    result.document.document_id,
+                    point.section_id,
+                ),
+            )
+            for point in plan.points
         )
         for result, plan in zip(selected, local_plans)
-        for point in plan.points
     )
-    points = all_points[: learning_intent.card_count.hard_max]
+    all_points = tuple(
+        point for source_points in batch_points_by_source for point in source_points
+    )
+    points = _select_balanced_batch_points(
+        batch_points_by_source,
+        hard_max=learning_intent.card_count.hard_max,
+    )
     if not points or len(points) > 96:
         raise ValueError("planning_failed")
     digest = _batch_digest(selected, chunks)
@@ -799,7 +813,8 @@ def build_imported_knowledge_plan(
                 coverage_status=CoverageStatus.MISSING,
                 reason_code=point.reason_code,
             )
-            for point in all_points[learning_intent.card_count.hard_max :]
+            for point in all_points
+            if point.point_id not in selected_ids
             if point.priority is KnowledgePointPriority.ESSENTIAL
         ),
         *(
@@ -836,6 +851,29 @@ def build_imported_knowledge_plan(
         omitted_essential_points=tuple(omitted),
         learning_intent=learning_intent,
     )
+
+
+def _select_balanced_batch_points(points_by_source, *, hard_max: int):
+    """Apply one priority-first cap while round-robining equally ranked sources."""
+    selected = []
+    for priority in (
+        KnowledgePointPriority.ESSENTIAL,
+        KnowledgePointPriority.IMPORTANT,
+        KnowledgePointPriority.OPTIONAL,
+    ):
+        source_bands = tuple(
+            tuple(point for point in points if point.priority is priority)
+            for points in points_by_source
+        )
+        for source_rank in range(
+            max((len(points) for points in source_bands), default=0)
+        ):
+            for points in source_bands:
+                if source_rank < len(points):
+                    selected.append(points[source_rank])
+                    if len(selected) == hard_max:
+                        return tuple(selected)
+    return tuple(selected)
 
 
 def _batch_section_id(document_id: str, section_id: str) -> str:

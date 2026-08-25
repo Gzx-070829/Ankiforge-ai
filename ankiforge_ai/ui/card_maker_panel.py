@@ -34,6 +34,7 @@ from ..intelligence import (
     GenerationStage,
     GenerationRunStatus,
     IntelligenceLevel,
+    KnowledgeGapAssessment,
     KnowledgePointPriority,
     KnowledgeStatus,
     apply_knowledge_gap_assessment,
@@ -1618,6 +1619,8 @@ class CardMakerPanel(QWidget):
         self._intelligent_generation_controller.invalidate()
         self._active_provider_generation_adapter = None
         self._last_intelligence_run = None
+        self._knowledge_gap_assessment = None
+        self._knowledge_gap_adjustment = None
         self.retry_failed_generation_btn.setVisible(False)
         self._clear_generated_state()
 
@@ -1966,12 +1969,20 @@ class CardMakerPanel(QWidget):
                 estimated_call_min=call_min,
                 estimated_call_max=call_max,
             )
+            gap_adjustment = self._knowledge_gap_adjustment
+            if (
+                gap_adjustment is not None
+                and gap_adjustment.original_plan != plan
+            ):
+                self._knowledge_gap_assessment = None
+                self._knowledge_gap_adjustment = None
+                gap_adjustment = None
             view = present_learning_plan(
                 plan,
                 estimate,
                 language=self.language,
                 deck_style_profile=self._deck_style_profile,
-                gap_adjustment=self._knowledge_gap_adjustment,
+                gap_adjustment=gap_adjustment,
             )
         except (StopIteration, TypeError, ValueError):
             return
@@ -2231,7 +2242,10 @@ class CardMakerPanel(QWidget):
                 )
                 dialog.exec()
                 gap_outcome = gap_result_holder.outcome
-                assessment = gap_outcome.assessment
+                assessment = KnowledgeGapAssessment.for_plan(
+                    original_plan,
+                    gap_outcome.assessment.statuses,
+                )
                 adjustment = apply_knowledge_gap_assessment(
                     original_plan,
                     assessment,
@@ -3342,6 +3356,8 @@ class CardMakerPanel(QWidget):
         self._intelligent_generation_controller.invalidate()
         self._last_intelligence_run = None
         self._active_provider_generation_adapter = None
+        self._knowledge_gap_assessment = None
+        self._knowledge_gap_adjustment = None
         self._review_context_by_candidate_id = {}
         self._review_coverage_report = None
         self._current_review_candidate_id = None

@@ -100,6 +100,26 @@ def _matrix_fixture():
     return document, tuple(chunks), analyze_document(document)
 
 
+def _matrix_import_result(document_id, *, chunk_offset):
+    document, chunks, _analysis = _matrix_fixture()
+    document = replace(document, document_id=document_id)
+    chunks = tuple(
+        replace(
+            chunk,
+            chunk_id=f"chunk-{chunk_offset + index:016x}",
+            document_id=document_id,
+        )
+        for index, chunk in enumerate(chunks, start=1)
+    )
+    return DocumentImportWorkerResult(
+        document=document,
+        file_type="markdown",
+        importer_name="fixture",
+        analysis=analyze_document(document),
+        chunks=chunks,
+    )
+
+
 class KnowledgePlannerCanonicalModelTests(unittest.TestCase):
     def setUp(self):
         self.location = SourceLocation(
@@ -275,6 +295,37 @@ class KnowledgePlannerBehaviorMatrixTests(unittest.TestCase):
                 self.assertLessEqual(len(plan.points), self.fixed_count.hard_max)
         self.assertEqual(len(signatures), 12)
 
+    def test_systematic_binding_cap_keeps_priority_bands_monotonic(self):
+        count = CardCountPreference(8, 10, 10)
+        plans = {
+            depth: build_local_knowledge_plan(
+                self.document,
+                self.chunks,
+                self.analysis,
+                learning_intent=LearningIntent(
+                    LearningGoal.SYSTEMATIC_LEARNING,
+                    depth,
+                    count,
+                ),
+            )
+            for depth in ContentDepth
+        }
+
+        core_ids = {point.point_id for point in plans[ContentDepth.CORE].points}
+        standard_ids = {
+            point.point_id for point in plans[ContentDepth.STANDARD].points
+        }
+        detailed = plans[ContentDepth.DETAILED]
+        detailed_ids = {point.point_id for point in detailed.points}
+
+        self.assertTrue(core_ids.issubset(standard_ids))
+        self.assertTrue(standard_ids.issubset(detailed_ids))
+        self.assertEqual(len(detailed.points), count.hard_max)
+        self.assertNotIn(
+            KnowledgePointPriority.OPTIONAL,
+            {point.priority for point in detailed.points},
+        )
+
     def test_goal_specific_priority_and_template_emphasis_is_semantic(self):
         exam = self.matrix[LearningGoal.EXAM_REVIEW][ContentDepth.DETAILED]
         deep = self.matrix[LearningGoal.DEEP_UNDERSTANDING][ContentDepth.DETAILED]
@@ -313,11 +364,18 @@ class KnowledgePlannerBehaviorMatrixTests(unittest.TestCase):
         self.assertNotIn("trivia", core_depth_titles)
 
         systematic = self.matrix[LearningGoal.SYSTEMATIC_LEARNING][ContentDepth.DETAILED]
+        important = tuple(
+            point
+            for point in systematic.points
+            if point.priority is KnowledgePointPriority.IMPORTANT
+        )
         causality_indexes = [
-            index for index, point in enumerate(systematic.points) if point.section_id == "causality"
+            index
+            for index, point in enumerate(important)
+            if point.section_id == "causality"
         ]
         first_index_by_section = {}
-        for index, point in enumerate(systematic.points):
+        for index, point in enumerate(important):
             first_index_by_section.setdefault(point.section_id, index)
         self.assertGreater(causality_indexes[1], max(first_index_by_section.values()))
 
@@ -523,6 +581,42 @@ class KnowledgePlannerLLMCompatibilityTests(unittest.TestCase):
 
 
 class ImportedKnowledgePlanTests(unittest.TestCase):
+    def test_binding_batch_cap_balances_sources_once_and_is_deterministic(self):
+        first = _matrix_import_result("doc-first", chunk_offset=100)
+        second = _matrix_import_result("doc-second", chunk_offset=200)
+        intent = LearningIntent(
+            LearningGoal.SYSTEMATIC_LEARNING,
+            ContentDepth.DETAILED,
+            CardCountPreference(4, 6, 6),
+        )
+
+        plan = build_imported_knowledge_plan(
+            (first, second), learning_intent=intent
+        )
+        repeated = build_imported_knowledge_plan(
+            (first, second), learning_intent=intent
+        )
+        first_chunk_ids = {chunk.chunk_id for chunk in first.chunks}
+        second_chunk_ids = {chunk.chunk_id for chunk in second.chunks}
+        source_counts = (
+            sum(point.source_chunk_ids[0] in first_chunk_ids for point in plan.points),
+            sum(point.source_chunk_ids[0] in second_chunk_ids for point in plan.points),
+        )
+
+        self.assertEqual(len(plan.points), intent.card_count.hard_max)
+        self.assertEqual(source_counts, (3, 3))
+        self.assertEqual(plan.plan_id, repeated.plan_id)
+        self.assertEqual(
+            tuple(point.point_id for point in plan.points),
+            tuple(point.point_id for point in repeated.points),
+        )
+        self.assertTrue(
+            all(
+                set(point.source_chunk_ids).issubset(set(plan.chunk_ids))
+                for point in plan.points
+            )
+        )
+
     def test_batch_helper_preserves_intent_and_includes_it_in_plan_identity(self):
         document, chunks, analysis = _matrix_fixture()
         result = DocumentImportWorkerResult(
