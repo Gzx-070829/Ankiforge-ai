@@ -160,7 +160,7 @@ def _is_text_entry(focus) -> bool:
         (QTextEdit, QPlainTextEdit, QLineEdit, QAbstractSpinBox, QDialog),
     ):
         return True
-    if isinstance(focus, QComboBox) and focus.isEditable():
+    if isinstance(focus, QComboBox):
         return True
     property_getter = getattr(focus, "property", None)
     return bool(

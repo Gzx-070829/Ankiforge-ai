@@ -110,6 +110,7 @@ from .document_import_task_controller import (
     import_document_path_token,
 )
 from .document_intelligence_presenter import (
+    complete_batch_call_bounds,
     present_auto_recommendation,
     present_batch_intelligence_estimate,
     present_document_summary,
@@ -242,7 +243,7 @@ class CardMakerPanel(QWidget):
         self.setMaximumWidth(1280)
         self._build_ui()
         self._review_shortcut_controller = ReviewShortcutController(
-            self,
+            self.cards_group,
             current_candidate=self._current_review_candidate,
             keep=lambda candidate_id: self._shortcut_set_decision(
                 candidate_id, "keep"
@@ -1850,10 +1851,12 @@ class CardMakerPanel(QWidget):
         self.knowledge_gap_help_label.setText(
             "" if has_documents else self.t("knowledge_gap_paste_disabled")
         )
-        if hasattr(self, "deck_combo"):
-            self.deck_style_btn.setEnabled(
-                self._collection is not None and self._selected_deck() is not None
-            )
+        has_valid_target_deck = (
+            hasattr(self, "deck_combo")
+            and self._collection is not None
+            and self._selected_deck() is not None
+        )
+        self.deck_style_btn.setEnabled(has_valid_target_deck)
 
     def _on_knowledge_gap_toggled(self, _checked):
         if self._applying_preferences:
@@ -1952,6 +1955,7 @@ class CardMakerPanel(QWidget):
                 )
                 for result in results
             )
+            call_min, call_max = complete_batch_call_bounds(estimates)
             estimate = SimpleNamespace(
                 estimated_card_min=sum(
                     item.estimated_card_min for item in estimates
@@ -1959,12 +1963,8 @@ class CardMakerPanel(QWidget):
                 estimated_card_max=sum(
                     item.estimated_card_max for item in estimates
                 ),
-                estimated_call_min=min(
-                    item.estimated_call_min for item in estimates
-                ),
-                estimated_call_max=max(
-                    item.estimated_call_max for item in estimates
-                ),
+                estimated_call_min=call_min,
+                estimated_call_max=call_max,
             )
             view = present_learning_plan(
                 plan,
@@ -2220,7 +2220,7 @@ class CardMakerPanel(QWidget):
                     original_plan,
                     max_questions=5,
                 )
-                if not 3 <= len(questions) <= 5:
+                if not 1 <= len(questions) <= 5:
                     raise ValueError("knowledge_gap_unavailable")
                 gap_result_holder = KnowledgeGapResultHolder()
                 dialog = KnowledgeGapDialog(

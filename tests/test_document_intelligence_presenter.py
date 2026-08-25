@@ -1,5 +1,8 @@
 import unittest
 from dataclasses import replace
+from pathlib import Path
+
+import ankiforge_ai.ui.document_intelligence_presenter as presenter_module
 
 from ankiforge_ai.document import (
     BlockKind,
@@ -205,6 +208,29 @@ class DocumentIntelligencePresenterTests(unittest.TestCase):
 
         self.assertIn("60 chunks", view.detail)
         self.assertIn("5–5 cards", view.detail)
+
+    def test_learning_plan_call_bounds_cover_the_complete_document_batch(self):
+        _document, analysis, chunks = _fixture()
+        one_chunk = replace(
+            estimate_generation(
+                analysis,
+                chunks,
+                level=IntelligenceLevel.STANDARD,
+            ),
+            chunk_count=1,
+        )
+        bounds = getattr(
+            presenter_module,
+            "complete_batch_call_bounds",
+            None,
+        )
+
+        self.assertIsNotNone(bounds)
+        self.assertEqual(bounds((one_chunk,) * 4), (4, 8))
+        panel_source = (
+            Path(__file__).parents[1] / "ankiforge_ai" / "ui" / "card_maker_panel.py"
+        ).read_text(encoding="utf-8")
+        self.assertIn("complete_batch_call_bounds(estimates)", panel_source)
 
     def test_every_generation_stage_has_a_bilingual_user_label(self):
         for stage in GenerationStage:

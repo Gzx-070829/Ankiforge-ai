@@ -267,6 +267,24 @@ def present_batch_intelligence_estimate(
     )
 
 
+def complete_batch_call_bounds(estimates) -> tuple[int, int]:
+    """Return truthful complete-run bounds for one aggregate document batch."""
+    selected = tuple(estimates)
+    if not selected or not all(
+        isinstance(estimate, PlanEstimate) for estimate in selected
+    ):
+        raise ValueError("estimates must contain at least one PlanEstimate")
+    level = selected[0].level
+    if any(estimate.level is not level for estimate in selected):
+        raise ValueError("batch estimates must use one intelligence level")
+    planned = _planned_call_count(
+        level,
+        sum(estimate.chunk_count for estimate in selected),
+    )
+    maximum = selected[0].estimated_call_max
+    return min(max(selected[0].estimated_call_min, planned), maximum), maximum
+
+
 def _bounded_card_range(
     minimum: int,
     maximum: int,
@@ -342,6 +360,7 @@ __all__ = [
     "DocumentSummaryView",
     "GenerationProgressView",
     "IntelligenceEstimateView",
+    "complete_batch_call_bounds",
     "present_auto_recommendation",
     "present_batch_intelligence_estimate",
     "present_document_summary",

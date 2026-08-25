@@ -2,6 +2,7 @@ import importlib
 import sys
 import types
 import unittest
+from pathlib import Path
 
 
 class QObject:
@@ -101,7 +102,8 @@ class ReviewShortcutsV016Tests(unittest.TestCase):
         for key, action in expected.items():
             self.assertEqual(policy.action_for(key, focus=PlainWidget()), action)
         for focus in (
-            QTextEdit(), QPlainTextEdit(), QLineEdit(), QComboBox(True),
+            QTextEdit(), QPlainTextEdit(), QLineEdit(), QComboBox(False),
+            QComboBox(True),
             QAbstractSpinBox(), QDialog(), FakeEditorWidget(),
         ):
             with self.subTest(focus=type(focus).__name__):
@@ -148,6 +150,37 @@ class ReviewShortcutsV016Tests(unittest.TestCase):
         app.focus = focus
         self.assertFalse(controller.eventFilter(None, _KeyEvent("K")))
         self.assertEqual(app.removed, [controller])
+
+    def test_controller_ignores_write_combo_but_accepts_safe_review_focus(self):
+        review_focus = PlainWidget()
+        write_combo = QComboBox(False)
+        app = _App(write_combo)
+        actions = []
+        controller = self.module.ReviewShortcutController(
+            _Panel((review_focus,)),
+            current_candidate=lambda: {"id": "candidate-stable"},
+            keep=lambda candidate_id: actions.append(("keep", candidate_id)),
+            discard=lambda candidate_id: actions.append(("discard", candidate_id)),
+            edit=lambda candidate_id: actions.append(("edit", candidate_id)),
+            previous=lambda candidate_id: actions.append(("previous", candidate_id)),
+            next=lambda candidate_id: actions.append(("next", candidate_id)),
+            application=app,
+        )
+
+        self.assertFalse(controller.eventFilter(None, _KeyEvent("D")))
+        self.assertEqual(actions, [])
+        app.focus = review_focus
+        self.assertTrue(controller.eventFilter(None, _KeyEvent("D")))
+        self.assertEqual(actions, [("discard", "candidate-stable")])
+        controller.dispose()
+
+        panel_source = (
+            Path(__file__).parents[1] / "ankiforge_ai" / "ui" / "card_maker_panel.py"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            "ReviewShortcutController(\n            self.cards_group,",
+            panel_source,
+        )
 
     def test_controller_rejects_modified_destructive_shortcuts(self):
         focus = PlainWidget()

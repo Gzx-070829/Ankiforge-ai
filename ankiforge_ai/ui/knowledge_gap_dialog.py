@@ -111,10 +111,10 @@ class KnowledgeGapDialog(QDialog):
         if language not in _COPY:
             raise ValueError("language must be zh or en")
         resolved = tuple(questions)
-        if not 3 <= len(resolved) <= 5 or not all(
+        if not 1 <= len(resolved) <= 5 or not all(
             isinstance(question, DiagnosticQuestion) for question in resolved
         ):
-            raise ValueError("questions must contain three to five diagnostic items")
+            raise ValueError("questions must contain one to five diagnostic items")
         self._questions = resolved
         self._language = language
         if outcome_holder is None:

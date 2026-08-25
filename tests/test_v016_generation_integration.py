@@ -282,6 +282,31 @@ class V016GenerationIntegrationTests(unittest.TestCase):
         with self.assertRaises(FrozenInstanceError):
             outcome.include_mastered = False
 
+    def test_gap_dialog_shows_every_available_one_or_two_question_preview(self):
+        from ankiforge_ai.intelligence.knowledge_gap import DiagnosticQuestion
+
+        questions = tuple(
+            DiagnosticQuestion(
+                question_id=f"gap-{index:02d}-12345678",
+                knowledge_point_id=f"point-{index:016x}",
+                prompt=f"Grounded question {index}?",
+                source_label="material.md",
+            )
+            for index in range(1, 3)
+        )
+
+        for count in (1, 2):
+            with self.subTest(count=count):
+                try:
+                    dialog = self.gap_module.KnowledgeGapDialog(
+                        questions[:count],
+                        language="en",
+                    )
+                except ValueError as exc:
+                    self.fail(f"small preview was rejected: {exc}")
+                self.assertEqual(len(dialog._questions), count)
+                self.assertEqual(len(dialog._status_combos), count)
+
     def test_dialog_use_button_calls_public_accept_path(self):
         from ankiforge_ai.intelligence.knowledge_gap import DiagnosticQuestion
 
@@ -379,6 +404,103 @@ class V016GenerationIntegrationTests(unittest.TestCase):
             dict(run.settings_snapshot["gap_status_by_point_id"]),
             {mastered_id: "mastered"},
         )
+
+    def test_panel_uses_small_gap_previews_and_only_falls_back_when_none_exist(self):
+        from ankiforge_ai.intelligence import (
+            IntelligenceLevel,
+            learning_intent_from_settings,
+        )
+        from ankiforge_ai.intelligence.knowledge_gap import KnowledgeGapAssessment
+        from ankiforge_ai.pipeline.generation_settings import GenerationSettings
+        from ankiforge_ai.ui.universal_document_generation_adapter import (
+            build_imported_knowledge_plan,
+        )
+
+        result = self._worker_result()
+        settings = GenerationSettings(card_mode="auto", card_count="fewer")
+        original_plan = build_imported_knowledge_plan(
+            (result,),
+            learning_intent=learning_intent_from_settings(settings),
+        )
+        seen_question_counts = []
+
+        class SmallPreviewDialog:
+            def __init__(self, questions, *, outcome_holder, **unused):
+                seen_question_counts.append(len(questions))
+                self.outcome_holder = outcome_holder
+
+            def exec(self):
+                self.outcome_holder.capture(
+                    KnowledgeGapAssessment(),
+                    include_mastered=False,
+                )
+                return 1
+
+        for count in (1, 2):
+            panel = object.__new__(self.panel_module.CardMakerPanel)
+            panel._document_import_queue = SimpleNamespace(
+                successful_results=(result,)
+            )
+            panel.knowledge_gap_btn = _Toggle(True)
+            panel.knowledge_gap_help_label = _Label()
+            panel.language = "en"
+            panel._next_intelligence_request_id = 0
+            panel._knowledge_gap_assessment = None
+            panel._knowledge_gap_adjustment = None
+            panel._current_intelligence_level = lambda: IntelligenceLevel.FAST
+            panel._update_learning_plan_preview = lambda: None
+            panel._set_generation_message = lambda *_unused: None
+            small_plan = replace(original_plan, points=original_plan.points[:count])
+
+            with mock.patch.object(
+                self.panel_module,
+                "build_imported_knowledge_plan",
+                return_value=small_plan,
+            ), mock.patch.object(
+                self.panel_module,
+                "KnowledgeGapDialog",
+                SmallPreviewDialog,
+            ):
+                run = panel._prepare_intelligent_generation_run(
+                    settings,
+                    deck_style_profile=self.panel_module.DeckStyleProfile(),
+                )
+
+            self.assertIsNotNone(run)
+            self.assertEqual(run.call_budget.call_count, 0)
+
+        self.assertEqual(seen_question_counts, [1, 2])
+
+        fallback_panel = object.__new__(self.panel_module.CardMakerPanel)
+        fallback_panel._document_import_queue = SimpleNamespace(
+            successful_results=(result,)
+        )
+        fallback_panel.knowledge_gap_btn = _Toggle(True)
+        fallback_panel.knowledge_gap_help_label = _Label()
+        fallback_panel.language = "en"
+        fallback_panel._next_intelligence_request_id = 0
+        fallback_panel._knowledge_gap_assessment = None
+        fallback_panel._knowledge_gap_adjustment = None
+        fallback_panel._current_intelligence_level = lambda: IntelligenceLevel.FAST
+        fallback_panel._update_learning_plan_preview = lambda: None
+        fallback_panel._set_generation_message = lambda *_unused: None
+        with mock.patch.object(
+            self.panel_module,
+            "build_diagnostic_questions",
+            return_value=(),
+        ), mock.patch.object(
+            self.panel_module,
+            "KnowledgeGapDialog",
+            side_effect=AssertionError("empty preview must not open a dialog"),
+        ):
+            fallback_run = fallback_panel._prepare_intelligent_generation_run(
+                settings,
+                deck_style_profile=self.panel_module.DeckStyleProfile(),
+            )
+
+        self.assertIsNotNone(fallback_run)
+        self.assertEqual(fallback_run.call_budget.call_count, 0)
+        self.assertTrue(fallback_panel.knowledge_gap_help_label.text())
 
     def test_gap_dialog_contract_is_session_only_statuses_and_clears_answers(self):
         source = (Path(__file__).parents[1] / "ankiforge_ai" / "ui" / "knowledge_gap_dialog.py").read_text(encoding="utf-8")
@@ -1225,6 +1347,31 @@ class V016GenerationIntegrationTests(unittest.TestCase):
             ["deck_style_target_changed"],
         )
 
+    def test_deck_style_stays_disabled_until_a_valid_target_deck_exists(self):
+        panel = SimpleNamespace(
+            _document_import_queue=SimpleNamespace(successful_results=()),
+            knowledge_gap_btn=_Toggle(False),
+            knowledge_gap_help_label=_Label(),
+            deck_style_btn=_Toggle(False),
+            _knowledge_gap_assessment=None,
+            _knowledge_gap_adjustment=None,
+            _collection=object(),
+            t=lambda key: key,
+        )
+        update = self.panel_module.CardMakerPanel._update_optional_guidance_availability
+
+        update(panel)
+        self.assertFalse(panel.deck_style_btn.enabled)
+
+        panel.deck_combo = object()
+        panel._selected_deck = lambda: None
+        update(panel)
+        self.assertFalse(panel.deck_style_btn.enabled)
+
+        panel._selected_deck = lambda: SimpleNamespace(id=8, name="Target")
+        update(panel)
+        self.assertTrue(panel.deck_style_btn.enabled)
+
     def test_imported_run_snapshot_stays_frozen_after_ui_controls_change(self):
         from ankiforge_ai.intelligence import IntelligenceLevel, LearningGoal
 
@@ -1361,14 +1508,14 @@ class V016GenerationIntegrationTests(unittest.TestCase):
         self.assertIn("incomplete", panel.review_coverage_label.text())
         self.assertEqual(run.call_budget.call_count, 0)
 
-    def test_gap_question_rows_are_bounded_three_to_five_and_close_paths_clear(self):
+    def test_gap_question_rows_are_bounded_one_to_five_and_close_paths_clear(self):
         source = (Path(__file__).parents[1] / "ankiforge_ai" / "ui" / "knowledge_gap_dialog.py").read_text(encoding="utf-8")
         tree = ast.parse(source)
         values = {
             node.value for node in ast.walk(tree)
             if isinstance(node, ast.Constant) and isinstance(node.value, int)
         }
-        self.assertIn(3, values)
+        self.assertIn(1, values)
         self.assertIn(5, values)
         for method in ("closeEvent", "reject"):
             body = self._function_source(source, method)
