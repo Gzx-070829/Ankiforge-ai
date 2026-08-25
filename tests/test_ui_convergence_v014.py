@@ -21,20 +21,20 @@ class UIConvergenceV014Tests(unittest.TestCase):
             material.index("self.document_queue_container"),
         )
 
-    def test_intelligence_controls_are_inside_collapsed_generation_settings(self):
+    def test_intelligence_controls_are_inside_generation_settings_dialog(self):
         generation = self.function_source("_build_generation_section")
 
         self.assertLess(
             generation.index("self.card_mode_combo"),
-            generation.index("self.generation_settings_container"),
+            generation.index("self.generation_settings_dialog"),
         )
         self.assertIn("advanced_form = QFormLayout()", generation)
         self.assertLess(
             generation.index("advanced_form = QFormLayout()"),
             generation.index("self.intelligence_level_combo"),
         )
-        self.assertIn(
-            "self.generation_settings_container.setVisible(False)",
+        self.assertNotIn(
+            "layout.addWidget(self.generation_settings_container)",
             generation,
         )
 
@@ -44,7 +44,7 @@ class UIConvergenceV014Tests(unittest.TestCase):
             self.assertTrue(PRODUCT_COPY[language]["more_options"])
         self.assertIn("QFrame#MaterialImportRow", PRODUCT_DARK_STYLESHEET)
         self.assertIn(
-            "QFrame#GenerationSettingsDisclosure",
+            "QDialog#GenerationSettingsDialog",
             PRODUCT_DARK_STYLESHEET,
         )
 

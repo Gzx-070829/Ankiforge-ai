@@ -119,6 +119,7 @@ from .document_intelligence_presenter import (
     stage_label,
 )
 from .generation_task_controller import GenerationTaskController
+from .generation_settings_dialog import GenerationSettingsDialog
 from .intelligent_generation_task_controller import (
     IntelligentGenerationTaskController,
     failed_generation_retry_is_available,
@@ -497,11 +498,10 @@ class CardMakerPanel(QWidget):
         self.output_language_label.setText(self.t("output_language"))
         self.deck_style_btn.setText(self.t("deck_style_action"))
         self.knowledge_gap_btn.setText(self.t("knowledge_gap_action"))
+        self.generation_settings_btn.setText(self.t("more_options"))
+        self.generation_settings_dialog.set_language(self.language)
         self._render_deck_style_summary()
         self._toggle_plan_details(self.plan_detail_btn.isChecked())
-        self._toggle_generation_settings(
-            self.generation_settings_btn.isChecked()
-        )
         self._update_card_mode_description()
 
     def _set_generation_message(self, key=None, **values):
@@ -918,17 +918,18 @@ class CardMakerPanel(QWidget):
         self.generation_settings_btn = QPushButton(
             self.t("more_options")
         )
-        self.generation_settings_btn.setProperty("role", "subtle")
-        self.generation_settings_btn.setCheckable(True)
-        self.generation_settings_btn.setFlat(True)
-        self.generation_settings_btn.toggled.connect(
-            self._toggle_generation_settings
+        self._configure_secondary_button(self.generation_settings_btn)
+        self.generation_settings_btn.clicked.connect(
+            self._open_generation_settings
         )
-        layout.addWidget(self.generation_settings_btn)
+        settings_entry_row = QHBoxLayout()
+        settings_entry_row.addWidget(self.generation_settings_btn)
+        settings_entry_row.addStretch()
+        layout.addLayout(settings_entry_row)
 
         self.generation_settings_container = QFrame()
         self.generation_settings_container.setObjectName(
-            "GenerationSettingsDisclosure"
+            "GenerationSettingsContent"
         )
         advanced_layout = QVBoxLayout(self.generation_settings_container)
         advanced_layout.setContentsMargins(0, 0, 0, 0)
@@ -1058,8 +1059,11 @@ class CardMakerPanel(QWidget):
         plan_detail_layout.addWidget(self.plan_detail_label)
         self.plan_detail_container.setVisible(False)
         advanced_layout.addWidget(self.plan_detail_container)
-        self.generation_settings_container.setVisible(False)
-        layout.addWidget(self.generation_settings_container)
+        self.generation_settings_dialog = GenerationSettingsDialog(
+            self.generation_settings_container,
+            parent=self,
+            language=self.language,
+        )
         self.card_mode_combo.currentIndexChanged.connect(
             self._on_generation_settings_changed
         )
@@ -1712,13 +1716,8 @@ class CardMakerPanel(QWidget):
         self._set_generation_message()
         self._after_upstream_change()
 
-    def _toggle_generation_settings(self, expanded):
-        self.generation_settings_container.setVisible(expanded)
-        self.generation_settings_btn.setText(
-            self.t("more_options_collapse")
-            if expanded
-            else self.t("more_options")
-        )
+    def _open_generation_settings(self):
+        return self.generation_settings_dialog.open()
 
     def _toggle_plan_details(self, expanded):
         self.plan_detail_container.setVisible(expanded)

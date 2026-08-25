@@ -7,12 +7,17 @@ from ankiforge_ai.ui.product_i18n import PRODUCT_COPY, product_text
 
 
 class V1CoreUIContractTests(unittest.TestCase):
-    def test_generation_controls_keep_mode_visible_and_details_collapsed(self):
+    def test_generation_controls_keep_mode_visible_and_details_in_modal(self):
         builder = self.function_source("_build_generation_section")
 
         self.assertIn("self.card_mode_combo", builder)
         self.assertIn('self.t("card_mode")', builder)
-        self.assertIn("self.generation_settings_container.setVisible(False)", builder)
+        self.assertIn("GenerationSettingsDialog(", builder)
+        self.assertIn("self._open_generation_settings", builder)
+        self.assertNotIn(
+            "layout.addWidget(self.generation_settings_container)",
+            builder,
+        )
         for control in (
             "card_count_combo",
             "answer_length_combo",
@@ -21,7 +26,7 @@ class V1CoreUIContractTests(unittest.TestCase):
             self.assertIn(f"self.{control}", builder)
         self.assertLess(
             builder.index("self.card_mode_combo"),
-            builder.index("self.generation_settings_container"),
+            builder.index("self.generation_settings_dialog"),
         )
 
     def test_generation_defaults_are_exact_and_passed_to_explicit_generate(self):
