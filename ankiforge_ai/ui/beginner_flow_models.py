@@ -392,6 +392,8 @@ class BeginnerAICardDraft:
         repr=False,
     )
     source_span: Optional[SourceSpan] = field(default=None, repr=False)
+    source_candidate_id: Optional[str] = field(default=None, repr=False)
+    knowledge_point_id: Optional[str] = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.id, str) or not self.id.strip():
@@ -411,6 +413,16 @@ class BeginnerAICardDraft:
             SourceSpan,
         ):
             raise TypeError("source_span must be SourceSpan or None.")
+        for value, name in (
+            (self.source_candidate_id, "source_candidate_id"),
+            (self.knowledge_point_id, "knowledge_point_id"),
+        ):
+            if value is not None and (
+                not isinstance(value, str)
+                or not value.strip()
+                or len(value) > 128
+            ):
+                raise ValueError(f"{name} must be a bounded string or None.")
 
     def __repr__(self) -> str:
         return (
@@ -427,7 +439,14 @@ class BeginnerAICardDraft:
             "back_chars": len(self.back),
             "source_excerpt_chars": len(self.source_excerpt),
             "source_span_present": self.source_span is not None,
+            "source_candidate_id_present": self.source_candidate_id is not None,
+            "knowledge_point_id_present": self.knowledge_point_id is not None,
         }
+
+
+def _candidate_id_for_draft(draft: BeginnerAICardDraft) -> str:
+    stable_id = draft.source_candidate_id or draft.id
+    return f"candidate-{stable_id}"
 
 
 @dataclass(frozen=True, repr=False)
@@ -843,8 +862,10 @@ class BeginnerFlowSession:
         self.candidate_revision += 1
         self.candidate_card_previews = tuple(
             BeginnerCandidateCardPreview(
-                id=f"candidate-{draft.id}",
-                knowledge_point_id=f"ai-{draft.id}",
+                id=f"candidate-{draft.source_candidate_id or draft.id}",
+                knowledge_point_id=(
+                    draft.knowledge_point_id or f"ai-{draft.id}"
+                ),
                 front_preview=draft.front,
                 back_preview=draft.back,
                 source_excerpt=draft.source_excerpt,
@@ -964,15 +985,24 @@ class BeginnerFlowSession:
         candidate_ids = {item.id for item in self.candidate_card_previews}
         if candidate_id not in candidate_ids or self.candidate_origin != "real_ai_draft":
             raise ValueError("unknown editable AI candidate id.")
-        draft_id = candidate_id.removeprefix("candidate-")
         self.ai_candidate_card_drafts = tuple(
             BeginnerAICardDraft(
                 id=item.id,
-                front=front if item.id == draft_id else item.front,
-                back=back if item.id == draft_id else item.back,
+                front=(
+                    front
+                    if _candidate_id_for_draft(item) == candidate_id
+                    else item.front
+                ),
+                back=(
+                    back
+                    if _candidate_id_for_draft(item) == candidate_id
+                    else item.back
+                ),
                 source_excerpt=item.source_excerpt,
                 source_location=item.source_location,
                 source_span=item.source_span,
+                source_candidate_id=item.source_candidate_id,
+                knowledge_point_id=item.knowledge_point_id,
             )
             for item in self.ai_candidate_card_drafts
         )
@@ -1098,13 +1128,12 @@ class BeginnerFlowSession:
                 source_span=source_preview.source_span,
             ),
         )
-        source_draft_id = candidate_id.removeprefix("candidate-")
         copied_draft_id = copied_id.removeprefix("candidate-")
         source_draft = next(
             (
                 item
                 for item in self.ai_candidate_card_drafts
-                if item.id == source_draft_id
+                if _candidate_id_for_draft(item) == candidate_id
             ),
             None,
         )
@@ -1118,6 +1147,8 @@ class BeginnerFlowSession:
                     source_excerpt=copied.source,
                     source_location=source_draft.source_location,
                     source_span=source_draft.source_span,
+                    source_candidate_id=copied_draft_id,
+                    knowledge_point_id=source_draft.knowledge_point_id,
                 ),
             )
             self.ai_draft_revision += 1
@@ -1141,7 +1172,6 @@ class BeginnerFlowSession:
         restored = self.review_workbench_snapshot().restore(candidate_id).card(
             candidate_id
         )
-        draft_id = candidate_id.removeprefix("candidate-")
         self.candidate_card_previews = tuple(
             BeginnerCandidateCardPreview(
                 id=item.id,
@@ -1167,13 +1197,25 @@ class BeginnerFlowSession:
         self.ai_candidate_card_drafts = tuple(
             BeginnerAICardDraft(
                 id=item.id,
-                front=restored.front if item.id == draft_id else item.front,
-                back=restored.back if item.id == draft_id else item.back,
+                front=(
+                    restored.front
+                    if _candidate_id_for_draft(item) == candidate_id
+                    else item.front
+                ),
+                back=(
+                    restored.back
+                    if _candidate_id_for_draft(item) == candidate_id
+                    else item.back
+                ),
                 source_excerpt=(
-                    restored.source if item.id == draft_id else item.source_excerpt
+                    restored.source
+                    if _candidate_id_for_draft(item) == candidate_id
+                    else item.source_excerpt
                 ),
                 source_location=item.source_location,
                 source_span=item.source_span,
+                source_candidate_id=item.source_candidate_id,
+                knowledge_point_id=item.knowledge_point_id,
             )
             for item in self.ai_candidate_card_drafts
         )
@@ -1201,14 +1243,13 @@ class BeginnerFlowSession:
         }
         if not blocking_ids:
             return 0
-        removed_draft_ids = {
-            candidate_id.removeprefix("candidate-") for candidate_id in blocking_ids
-        }
         self.candidate_card_previews = tuple(
             item for item in self.candidate_card_previews if item.id not in blocking_ids
         )
         self.ai_candidate_card_drafts = tuple(
-            item for item in self.ai_candidate_card_drafts if item.id not in removed_draft_ids
+            item
+            for item in self.ai_candidate_card_drafts
+            if _candidate_id_for_draft(item) not in blocking_ids
         )
         for candidate_id in blocking_ids:
             self.candidate_review_decisions.pop(candidate_id, None)
@@ -1275,6 +1316,17 @@ class BeginnerFlowSession:
         self.ai_draft_state = BeginnerArtifactState.CLEARED
         self.ai_generation_state = generation_state
         self.ai_draft_error_code = error_code.strip()
+        self.current_step = BeginnerFlowStep.SELECT_MATERIAL
+
+    def complete_ai_candidate_generation_without_cards(self) -> None:
+        """Finish an intentional zero-card run without recording a failure."""
+
+        self._ensure_open()
+        self.ai_draft_revision += 1
+        self._clear_from_candidates("ai_generation_completed_without_cards")
+        self.ai_draft_state = BeginnerArtifactState.CLEARED
+        self.ai_generation_state = BeginnerAIGenerationState.SUCCESS
+        self.ai_draft_error_code = None
         self.current_step = BeginnerFlowStep.SELECT_MATERIAL
 
     def mark_ai_runtime_settings_changed(self) -> None:

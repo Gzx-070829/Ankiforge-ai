@@ -149,6 +149,10 @@ QWidget#CardMakerPanel QGroupBox[cardItem="true"] {
     color: @text_primary@;
 }
 
+QWidget#CardMakerPanel QGroupBox[cardItem="true"][selected="true"] {
+    border: 1px solid @accent_border@;
+}
+
 QWidget#CardMakerPanel QGroupBox[cardItem="true"]::title {
     subcontrol-origin: margin;
     left: 10px;
@@ -395,12 +399,14 @@ QPushButton#AiSettingsClose:pressed {
 }
 
 QDialog#DocumentCapabilitiesDialog,
+QDialog#KnowledgeGapDialog,
 QMessageBox {
     background-color: @surface@;
     color: @text_primary@;
 }
 
 QDialog#DocumentCapabilitiesDialog QLabel,
+QDialog#KnowledgeGapDialog QLabel,
 QMessageBox QLabel {
     color: @text_secondary@;
 }

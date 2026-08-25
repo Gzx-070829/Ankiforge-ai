@@ -10,6 +10,7 @@ from __future__ import annotations
 import html
 import math
 import re
+import statistics
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass
@@ -22,10 +23,20 @@ MAX_STYLE_FIELDS = 32
 MAX_STYLE_TAGS = 16
 MAX_STYLE_HINTS = 8
 MAX_STYLE_TEXT_CHARS = 12_000
-REAL_DECK_STYLE_SAMPLING_ENABLED = False
+REAL_DECK_STYLE_SAMPLING_ENABLED = True
+DECK_STYLE_PREFERENCE_ROLE = "style_preference_not_source"
 _HTML_TAG = re.compile(r"</?[A-Za-z][^>\n]{0,200}>")
 _BULLET_LINE = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)")
 _ABSOLUTE_WINDOWS_PATH = re.compile(r"^[A-Za-z]:[\\/]")
+_LATIN_LETTER = re.compile(r"[A-Za-z]")
+_COMPLETION_MARKER = re.compile(r"(?:_{2,}|\.{3,}|…)$")
+_INTERROGATIVE_START = re.compile(
+    r"^(?:what|why|when|where|who|which|how|is|are|does|do|can|define|explain)\b",
+    re.IGNORECASE,
+)
+_CJK_INTERROGATIVE_START = re.compile(
+    r"^(?:什么|为何|为什么|如何|谁|何时|什么时候|哪里|哪|是否|请解释|请定义)"
+)
 
 
 @dataclass(frozen=True, repr=False)
@@ -50,6 +61,8 @@ class DeckStyleQuery:
             object.__setattr__(self, "selected_deck_label", label)
         elif self.selected_deck_id is not None or self.selected_deck_label is not None:
             raise ValueError("disabled deck style cannot select a deck")
+        if self.real_sampling_enabled and not self.enabled:
+            raise ValueError("real sampling requires opt-in deck style")
         for value, name, expected in (
             (self.include_descendants, "include_descendants", False),
             (self.allow_full_scan, "allow_full_scan", False),
@@ -59,16 +72,16 @@ class DeckStyleQuery:
         ):
             if not isinstance(value, bool):
                 raise TypeError(f"{name} must be a boolean")
-            if value is not expected:
-                if name == "real_sampling_enabled":
+            if name == "real_sampling_enabled":
+                if value and not REAL_DECK_STYLE_SAMPLING_ENABLED:
                     raise ValueError("real sampling is disabled")
+            elif value is not expected:
                 raise ValueError(f"{name} violates the read-only query policy")
 
     def __repr__(self) -> str:
         return (
             "DeckStyleQuery("
-            f"enabled={self.enabled}, selected_deck_id={self.selected_deck_id!r}, "
-            f"selected_deck_label={self.selected_deck_label!r}, "
+            f"enabled={self.enabled}, deck_selected={self.selected_deck_id is not None}, "
             f"max_notes={self.max_notes}, aggregate_only=True)"
         )
 
@@ -82,11 +95,16 @@ class DeckStyleProfile:
     field_names: tuple[str, ...] = ()
     front_length_range: tuple[int, int] = (0, 0)
     back_length_range: tuple[int, int] = (0, 0)
+    median_front_length: int = 0
+    median_back_length: int = 0
     bullet_ratio: float = 0.0
     html_ratio: float = 0.0
     common_layout_patterns: tuple[str, ...] = ()
     common_tags: tuple[str, ...] = ()
     preferred_template_hints: tuple[str, ...] = ()
+    question_style_patterns: tuple[str, ...] = ()
+    answer_density_band: str = "unknown"
+    language_tendency_band: str = "unknown"
     examples_included: bool = False
     real_sampling_enabled: bool = False
 
@@ -99,6 +117,8 @@ class DeckStyleProfile:
             object.__setattr__(self, "selected_deck_label", label)
         elif self.selected_deck_id is not None or self.selected_deck_label is not None:
             raise ValueError("disabled profile cannot select a deck")
+        if self.real_sampling_enabled and not self.enabled:
+            raise ValueError("real sampling requires opt-in deck style")
         if (
             isinstance(self.sampled_note_count, bool)
             or not isinstance(self.sampled_note_count, int)
@@ -133,6 +153,45 @@ class DeckStyleProfile:
             self.back_length_range,
             "back_length_range",
         )
+        question_patterns = _validated_values(
+            self.question_style_patterns,
+            ("direct_question", "term_prompt", "completion_prompt"),
+            "question_style_patterns",
+        )
+        for value, name in (
+            (self.median_front_length, "median_front_length"),
+            (self.median_back_length, "median_back_length"),
+        ):
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, int)
+                or not 0 <= value <= MAX_STYLE_TEXT_CHARS
+            ):
+                raise ValueError(f"{name} must be a bounded non-negative integer")
+        for median, value_range, name in (
+            (
+                self.median_front_length,
+                front_range,
+                "median_front_length",
+            ),
+            (
+                self.median_back_length,
+                back_range,
+                "median_back_length",
+            ),
+        ):
+            if (
+                self.sampled_note_count
+                and median
+                and not value_range[0] <= median <= value_range[1]
+            ):
+                raise ValueError(f"{name} must stay inside its length range")
+        if self.answer_density_band not in {
+            "unknown", "concise", "balanced", "detailed"
+        }:
+            raise ValueError("answer_density_band is unsupported")
+        if self.language_tendency_band not in {"unknown", "zh", "en", "mixed"}:
+            raise ValueError("language_tendency_band is unsupported")
         for value, name in (
             (self.bullet_ratio, "bullet_ratio"),
             (self.html_ratio, "html_ratio"),
@@ -150,7 +209,9 @@ class DeckStyleProfile:
                 raise TypeError(f"{name} must be a boolean")
             if value:
                 if name == "real_sampling_enabled":
-                    raise ValueError("real sampling is disabled")
+                    if not REAL_DECK_STYLE_SAMPLING_ENABLED:
+                        raise ValueError("real sampling is disabled")
+                    continue
                 raise ValueError("note examples are disabled by default")
         if not self.enabled and (
             self.sampled_note_count
@@ -160,8 +221,13 @@ class DeckStyleProfile:
             or hints
             or front_range != (0, 0)
             or back_range != (0, 0)
+            or self.median_front_length
+            or self.median_back_length
             or self.bullet_ratio
             or self.html_ratio
+            or question_patterns
+            or self.answer_density_band != "unknown"
+            or self.language_tendency_band != "unknown"
         ):
             raise ValueError("disabled profile cannot contain sampled aggregates")
         object.__setattr__(self, "field_names", field_names)
@@ -170,6 +236,7 @@ class DeckStyleProfile:
         object.__setattr__(self, "common_layout_patterns", patterns)
         object.__setattr__(self, "common_tags", tags)
         object.__setattr__(self, "preferred_template_hints", hints)
+        object.__setattr__(self, "question_style_patterns", question_patterns)
 
     def to_provider_payload(self) -> dict:
         if not self.enabled:
@@ -177,26 +244,27 @@ class DeckStyleProfile:
         return {
             "enabled": True,
             "sampled_note_count": self.sampled_note_count,
-            "field_names": self.field_names,
             "front_length_range": self.front_length_range,
             "back_length_range": self.back_length_range,
+            "median_front_length": self.median_front_length,
+            "median_back_length": self.median_back_length,
             "bullet_ratio": self.bullet_ratio,
             "html_ratio": self.html_ratio,
             "common_layout_patterns": self.common_layout_patterns,
-            "common_tags": self.common_tags,
-            "preferred_template_hints": self.preferred_template_hints,
+            "question_style_patterns": self.question_style_patterns,
+            "answer_density_band": self.answer_density_band,
+            "language_tendency_band": self.language_tendency_band,
             "examples_included": False,
         }
 
     def __repr__(self) -> str:
         return (
             "DeckStyleProfile("
-            f"enabled={self.enabled}, selected_deck_id={self.selected_deck_id!r}, "
-            f"selected_deck_label={self.selected_deck_label!r}, "
+            f"enabled={self.enabled}, deck_selected={self.selected_deck_id is not None}, "
             f"sampled_notes={self.sampled_note_count}, "
             f"fields={len(self.field_names)}, layouts={len(self.common_layout_patterns)}, "
             f"tags={len(self.common_tags)}, hints={len(self.preferred_template_hints)}, "
-            f"examples=False, real_sampling=False)"
+            f"examples=False, real_sampling={self.real_sampling_enabled})"
         )
 
 
@@ -242,6 +310,9 @@ def summarize_deck_style(
     html_notes = 0
     bullet_notes = 0
     plain_notes = 0
+    question_styles = []
+    seen_question_styles = set()
+    language_text = []
     for note_index, note in enumerate(note_items):
         fields, front, back, tags, hint = _validated_note(note)
         for field_name in fields:
@@ -250,8 +321,15 @@ def summarize_deck_style(
                     raise ValueError("note field names exceed the approved limit")
                 seen_field_names.add(field_name)
                 field_names.append(field_name)
-        front_lengths.append(len(_plain_text(front)))
-        back_lengths.append(len(_plain_text(back)))
+        plain_front = _plain_text(front)
+        plain_back = _plain_text(back)
+        front_lengths.append(len(plain_front))
+        back_lengths.append(len(plain_back))
+        question_style = _question_style(plain_front)
+        if question_style not in seen_question_styles:
+            seen_question_styles.add(question_style)
+            question_styles.append(question_style)
+        language_text.extend((plain_front, plain_back))
         combined = f"{front}\n{back}"
         has_html = bool(_HTML_TAG.search(combined))
         has_bullets = any(_BULLET_LINE.match(line) for line in combined.splitlines())
@@ -284,6 +362,8 @@ def summarize_deck_style(
         field_names=tuple(field_names),
         front_length_range=_length_range(front_lengths),
         back_length_range=_length_range(back_lengths),
+        median_front_length=_integer_median(front_lengths),
+        median_back_length=_integer_median(back_lengths),
         bullet_ratio=0.0 if not sampled_count else round(bullet_notes / sampled_count, 4),
         html_ratio=0.0 if not sampled_count else round(html_notes / sampled_count, 4),
         common_layout_patterns=layouts,
@@ -293,6 +373,10 @@ def summarize_deck_style(
             hint_first_seen,
             MAX_STYLE_HINTS,
         ),
+        question_style_patterns=tuple(question_styles),
+        answer_density_band=_answer_density(back_lengths),
+        language_tendency_band=_language_tendency(language_text),
+        real_sampling_enabled=resolved.real_sampling_enabled,
     )
 
 
@@ -347,6 +431,53 @@ def _length_range(values) -> tuple[int, int]:
     if not values:
         return (0, 0)
     return (min(values), max(values))
+
+
+def _integer_median(values) -> int:
+    if not values:
+        return 0
+    return int(statistics.median(values))
+
+
+def _question_style(front: str) -> str:
+    normalized = front.strip()
+    if _COMPLETION_MARKER.search(normalized):
+        return "completion_prompt"
+    without_punctuation = normalized.rstrip("?？").strip()
+    if (
+        normalized.endswith(("?", "？"))
+        and (
+            _INTERROGATIVE_START.search(without_punctuation)
+            or _CJK_INTERROGATIVE_START.search(without_punctuation)
+            or len(without_punctuation.split()) > 2
+        )
+    ):
+        return "direct_question"
+    return "term_prompt"
+
+
+def _answer_density(back_lengths) -> str:
+    median = _integer_median(back_lengths)
+    if not back_lengths:
+        return "unknown"
+    if median <= 80:
+        return "concise"
+    if median <= 200:
+        return "balanced"
+    return "detailed"
+
+
+def _language_tendency(values) -> str:
+    combined = "".join(values)
+    has_zh = any("\u3400" <= character <= "\u9fff" for character in combined)
+    has_en = bool(_LATIN_LETTER.search(combined))
+    if has_zh and has_en:
+        return "mixed"
+    if has_zh:
+        return "zh"
+    if has_en:
+        return "en"
+    return "unknown"
 
 
 def _ranked_values(counts, first_seen, limit: int) -> tuple[str, ...]:

@@ -1,0 +1,70 @@
+{
+  "offline_ui_preview_mock": true,
+  "source": "docs/assets/ui_preview_v0_16.html",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "screenshots": [
+    {
+      "scenario": "Chinese Create — learning goal selection",
+      "filename": "01_zh_create_learning_goal.png",
+      "sha256": "656a2367d0f129fa0a83ba1ddaeb92c52de5e2dd3d9c9c430feb94182329203f"
+    },
+    {
+      "scenario": "Content depth under one hard cap",
+      "filename": "02_content_depth.png",
+      "sha256": "95672975ac4b406499e044c0e0c4effebaa2c700a5cb940ff0fcef7175aecbd1"
+    },
+    {
+      "scenario": "Source-grounded recommended plan",
+      "filename": "03_recommended_plan.png",
+      "sha256": "a495067c1fd58511cf112693cdddc63c6824d4cbdf5b25d183facded335cd69c"
+    },
+    {
+      "scenario": "Default-off DeckStyle opt-in",
+      "filename": "04_deck_style_opt_in.png",
+      "sha256": "6bb15c2679e190ac40c5f43dc7431be30e056eeee2f4b2ac1e9262dcfbf7ed1a"
+    },
+    {
+      "scenario": "DeckStyle 20-note aggregate-only summary",
+      "filename": "05_deck_style_summary.png",
+      "sha256": "682a92b585d5b15d71b3d30eba2b523eb276b148a529a66e37f0b4693160ce0a"
+    },
+    {
+      "scenario": "Session-only Knowledge Gap entry",
+      "filename": "06_knowledge_gap_entry.png",
+      "sha256": "040a3fc6cba75ea83ee29b0261b379943bd229be84bb50668e89c94c2ac18dc0"
+    },
+    {
+      "scenario": "Mock self-assessment question without grading",
+      "filename": "07_diagnostic_question.png",
+      "sha256": "291cbdf378224b88e4f6b9606fa89acbc7e18d7db3858e4849bd66baac1da126"
+    },
+    {
+      "scenario": "Status-only Knowledge Gap result",
+      "filename": "08_knowledge_gap_result.png",
+      "sha256": "76cee728a8c3f192bf6f4ab945bf7424edf106c23c47515a45f63772af246616"
+    },
+    {
+      "scenario": "Guarded Review keyboard hints",
+      "filename": "09_review_keyboard_hints.png",
+      "sha256": "ba1afcb921e3264fc2f58f4f8c774c4303f388ef862a39915b9714e61bbbecd1"
+    },
+    {
+      "scenario": "Review priority indicator",
+      "filename": "10_review_priority_indicator.png",
+      "sha256": "60812d64278af5f8f3ab3320952b6f63249f1ff114f809fd9893611ace93e38e"
+    },
+    {
+      "scenario": "English Create — learning goal selection",
+      "filename": "11_en_create.png",
+      "sha256": "1e674b2321383bad520e914fdbd40a6ce2a5509998b7435dc0807e1e97e9b8de"
+    },
+    {
+      "scenario": "English Review with source and priority",
+      "filename": "12_en_review.png",
+      "sha256": "404776e65ae3dba40e74354a5ace6bda1cec3dcfd0e8cea73288f2eb69279a0f"
+    }
+  ]
+}

@@ -1,8 +1,8 @@
 # AnkiForge AI
 
-## v0.15.0 candidate: a stronger core and simpler review
+## v0.16.0: decide what to learn before making cards
 
-The v0.15.0 release candidate builds on the v0.14.1 document engine with a pure-Python workbench application core, honest source evidence, one `ready / review / blocked` quality contract, advisory local near-duplicate hints, strictly allowlisted non-sensitive preferences, and the warm-charcoal / soft-orange visual system. The simple Create → Review → Write flow remains: material reaches the configured Provider only after Generate, and every candidate still requires manual review, collection duplicate checking, and final confirmation.
+v0.16.0 first uses one of four learning goals and three content depths to decide which source-grounded points are worth remembering, then makes cards. Semantic coverage, ten safe template families, optional DeckStyle summaries, the experimental Knowledge Gap Preview, and guarded review shortcuts all preserve manual review and final confirmation.
 
 Turn your own study material into reviewable, safely writable Anki cards.
 
@@ -12,7 +12,7 @@ Turn your own study material into reviewable, safely writable Anki cards.
 
 AnkiForge AI is a local-first AI card workbench. You provide the source and learning goal; AI produces candidates only. Local quality checks and manual review come before duplicate checking, a write preview, and final confirmation.
 
-The current public release baseline remains `v0.14.1`; this branch is the `v0.15.0` release candidate and does not gain merge or release authorization merely by being complete.
+The current version is `v0.16.0`. Completion in this repository does not publish it to AnkiWeb; release still requires separate authorization and real-Anki acceptance.
 
 ## Quick install
 
@@ -52,6 +52,9 @@ Copy the `ankiforge_ai` folder into Anki's `addons21` directory and restart Anki
 - DeepSeek and OpenAI-compatible providers in a dedicated AI Settings dialog
 - Eight public modes: `concept`, `definition`, `exam`, `quick_review`, `compare_contrast`, `process_steps`, `formula_rule`, and `mistake_trap`; Cloze remains an internal fail-closed compatibility check and is not selectable in the current UI
 - Template-aware prompts plus card-count, answer-length, and output-language controls
+- Four learning goals, Core / Standard / Detailed depth, source-grounded knowledge planning, and semantic coverage
+- Default-off DeckStyle summaries from at most 20 notes in the selected deck; no complete card bodies and no old-card mutation
+- Experimental session-only Knowledge Gap Preview based on user self-assessment; it is not objective measurement and is not persisted
 - Fully local deterministic card-quality checks with one `ready / review / blocked` contract and a versioned multidisciplinary regression benchmark
 - Safe bounded source evidence and advisory local near-duplicate hints that never remove candidates; the Anki collection check remains the pre-write gate
 - A pending → edit/copy/restore → keep/discard Review workbench
@@ -82,6 +85,8 @@ Copy the `ankiforge_ai` folder into Anki's `addons21` directory and restart Anki
 - [Card modes and templates](docs/card_modes_and_templates.md)
 - [Card quality system](docs/card_quality_system.md)
 - [Card quality, source evidence, and preference boundaries](docs/card_quality_and_source_evidence.md)
+- [v0.16 learning intent and quality](docs/v0_16_learning_intent_quality.md)
+- [Learning goals](docs/learning_goals.md) · [Content depth](docs/content_depth.md) · [Knowledge Gap Preview](docs/knowledge_gap_preview.md)
 - [v0.15 warm charcoal and soft orange visual design](docs/visual_design_v0_15.md)
 - [Review workbench](docs/review_workbench.md)
 - [Field mapping](docs/field_mapping.md)

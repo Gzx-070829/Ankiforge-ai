@@ -11,7 +11,10 @@ from ankiforge_ai.intelligence.critic import (
 from ankiforge_ai.intelligence.call_budget import CallBudget
 from ankiforge_ai.intelligence.call_budget import CallPurpose
 from ankiforge_ai.intelligence.coverage import assess_generation_coverage
-from ankiforge_ai.intelligence.planning import KnowledgePlan, KnowledgePointPlan
+from ankiforge_ai.intelligence.planning import (
+    KnowledgePlan,
+    knowledge_point_plan_from_legacy as KnowledgePointPlan,
+)
 from ankiforge_ai.intelligence.generation_run import (
     GenerationRunStatus,
     GenerationStage,
@@ -817,7 +820,7 @@ class IntelligentGenerationTaskControllerTests(unittest.TestCase):
             failed_retry.failed_chunk_ids,
         )
 
-    def test_failed_chunk_retries_share_the_remaining_full_run_card_limit(self):
+    def test_failed_chunk_retries_share_the_normalized_full_run_budget(self):
         chunk_ids = tuple(
             f"chunk-{index:016x}" for index in range(1, 5)
         )
@@ -924,6 +927,30 @@ class IntelligentGenerationTaskControllerTests(unittest.TestCase):
 
         def retry_generator(_run, chunk_id):
             retry_calls.append(chunk_id)
+            if chunk_id == chunk_ids[1]:
+                return (
+                    {
+                        "candidate_id": "card-retry-delta",
+                        "point_id": points[1].point_id,
+                        "section_id": points[1].section_id,
+                        "front": "What is grounded concept 2?",
+                        "back": "Grounded source concept 2.",
+                    },
+                    {
+                        "candidate_id": "card-retry-epsilon",
+                        "point_id": points[1].point_id,
+                        "section_id": points[1].section_id,
+                        "front": "Which source states grounded concept 2?",
+                        "back": "The second source chunk states it.",
+                    },
+                    {
+                        "candidate_id": "card-retry-zeta",
+                        "point_id": points[1].point_id,
+                        "section_id": points[1].section_id,
+                        "front": "How is grounded concept 2 described?",
+                        "back": "It is described by the second source chunk.",
+                    },
+                )
             return (
                 {
                     "candidate_id": "card-retry-alpha",
@@ -957,14 +984,10 @@ class IntelligentGenerationTaskControllerTests(unittest.TestCase):
         taskman.complete(1)
         completed = retries[0].run
 
-        self.assertEqual(len(completed.cards), 5)
-        self.assertEqual(retry_calls, [chunk_ids[0]])
-        self.assertEqual(completed.call_budget.call_count, 2)
-        self.assertEqual(completed.failed_chunk_ids, (chunk_ids[1],))
-        self.assertEqual(
-            completed.chunks[1].reason_code,
-            "card_limit_reached",
-        )
+        self.assertEqual(len(completed.cards), 6)
+        self.assertEqual(retry_calls, [chunk_ids[0], chunk_ids[1]])
+        self.assertEqual(completed.call_budget.call_count, 3)
+        self.assertEqual(completed.failed_chunk_ids, ())
         generating_progress = tuple(
             item
             for item in retry_progress
@@ -1290,7 +1313,7 @@ class IntelligentGenerationTaskControllerTests(unittest.TestCase):
             points=(
                 replace(
                     plan.points[0],
-                    recommended_template="quick_review",
+                    recommended_template_id="quick_review",
                 ),
             ),
         )
@@ -1483,7 +1506,7 @@ class IntelligentGenerationTaskControllerTests(unittest.TestCase):
             ["planner", "generate"],
         )
 
-    def test_deep_skips_supplement_reservation_when_card_limit_is_full(self):
+    def test_deep_reserves_supplement_when_normalized_card_limit_allows_it(self):
         plan = self.make_plan(include_missing_high=True)
         run = replace(
             self.make_run(level=IntelligenceLevel.DEEP),
@@ -1547,9 +1570,9 @@ class IntelligentGenerationTaskControllerTests(unittest.TestCase):
             continue_if_current=lambda: True,
         )
 
-        self.assertEqual(supplement_calls, [])
-        self.assertFalse(completed.supplement_used)
-        self.assertEqual(completed.call_budget.call_count, 1)
+        self.assertEqual(supplement_calls, [(plan.points[1].point_id,)])
+        self.assertTrue(completed.supplement_used)
+        self.assertEqual(completed.call_budget.call_count, 2)
 
     def test_deep_supplement_filters_missing_points_to_succeeded_chunks(self):
         chunk_ids = (

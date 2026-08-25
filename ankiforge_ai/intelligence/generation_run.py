@@ -121,6 +121,9 @@ class GenerationRun:
     coverage_report: object = None
     deduplication_result: object = None
     error_code: Optional[str] = None
+    coverage_candidates: tuple[tuple[str, str, str], ...] = ()
+    review_decisions: tuple[tuple[str, str], ...] = ()
+    blocked_candidate_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         _validate_id(self.run_id, "run_id")
@@ -216,6 +219,7 @@ class GenerationRun:
             chunks=chunks,
             call_budget=self.call_budget,
             error_code=self.error_code,
+            plan=self.plan,
         )
         frozen_document = _freeze_snapshot(self.document_snapshot)
         frozen_settings = _freeze_snapshot(self.settings_snapshot)
@@ -244,6 +248,45 @@ class GenerationRun:
             "retry_dispatch_call_counts",
             tuple(normalized_dispatch_counts),
         )
+        candidate_records = _bounded_tuple(
+            self.coverage_candidates, MAX_RUN_CARDS, "coverage_candidates"
+        )
+        observed_records = tuple(
+            record for chunk in chunks for card in chunk.cards
+            if (record := _coverage_candidate_record(card)) is not None
+        )
+        known_candidate_ids = {record[0] for record in candidate_records}
+        candidate_records = (*candidate_records, *(
+            record for record in observed_records
+            if record[0] not in known_candidate_ids
+        ))
+        if (
+            len(candidate_records) > MAX_RUN_CARDS
+            or
+            len({record[0] for record in candidate_records}) != len(candidate_records)
+            or not all(_valid_coverage_candidate(record) for record in candidate_records)
+        ):
+            raise ValueError("coverage_candidates must contain unique safe candidate records")
+        decisions = _bounded_tuple(self.review_decisions, MAX_RUN_CARDS, "review_decisions")
+        if (
+            len({item[0] for item in decisions}) != len(decisions)
+            or not all(
+                isinstance(item, tuple) and len(item) == 2
+                and item[0] in {record[0] for record in candidate_records}
+                and item[1] in {"keep", "discard"}
+                for item in decisions
+            )
+        ):
+            raise ValueError("review_decisions must contain safe candidate decisions")
+        blocked = _bounded_tuple(self.blocked_candidate_ids, MAX_RUN_CARDS, "blocked_candidate_ids")
+        if (
+            len(set(blocked)) != len(blocked)
+            or not all(item in {record[0] for record in candidate_records} for item in blocked)
+        ):
+            raise ValueError("blocked_candidate_ids must reference coverage candidates")
+        object.__setattr__(self, "coverage_candidates", candidate_records)
+        object.__setattr__(self, "review_decisions", decisions)
+        object.__setattr__(self, "blocked_candidate_ids", blocked)
 
     @property
     def cards(self) -> tuple[object, ...]:
@@ -484,7 +527,7 @@ def complete_run(run: GenerationRun) -> GenerationRun:
     if not any(
         reservation.purpose is CallPurpose.GENERATE
         for reservation in run.call_budget.reservations
-    ):
+    ) and not _run_needs_no_generation_call(run.plan, run.chunks):
         raise ValueError("generation_call_not_reserved")
     status = (
         GenerationRunStatus.PARTIAL
@@ -565,6 +608,7 @@ def _validate_run_coherence(
     chunks: tuple[ChunkGenerationSnapshot, ...],
     call_budget: CallBudget,
     error_code: Optional[str],
+    plan: object,
 ) -> None:
     failed = any(
         chunk.state is ChunkGenerationState.FAILED for chunk in chunks
@@ -594,7 +638,7 @@ def _validate_run_coherence(
         if not any(
             reservation.purpose is CallPurpose.GENERATE
             for reservation in call_budget.reservations
-        ):
+        ) and not _run_needs_no_generation_call(plan, chunks):
             raise ValueError("generation_call_not_reserved")
     if stage in {
         GenerationStage.REVIEWING,
@@ -649,6 +693,41 @@ def _validate_run_coherence(
         for reservation in call_budget.reservations
     ):
         raise ValueError("call reservation is incoherent with the run stage")
+
+
+def _run_needs_no_generation_call(
+    plan: object,
+    chunks: tuple[ChunkGenerationSnapshot, ...],
+) -> bool:
+    from .planning.models import KnowledgePlan
+
+    if not isinstance(plan, KnowledgePlan) or not plan.points:
+        return False
+    if any(chunk.cards for chunk in chunks):
+        return False
+    values = tuple(
+        point.desired_card_count for point in plan.points
+    )
+    return all(type(value) is int and value == 0 for value in values)
+
+
+def _coverage_candidate_record(card: object):
+    if not isinstance(card, Mapping):
+        return None
+    candidate_id, point_id, section_id = (
+        card.get("candidate_id"), card.get("point_id"), card.get("section_id")
+    )
+    record = (candidate_id, point_id, section_id)
+    return record if _valid_coverage_candidate(record) else None
+
+
+def _valid_coverage_candidate(record) -> bool:
+    return (
+        isinstance(record, tuple) and len(record) == 3
+        and isinstance(record[0], str) and _SAFE_ID.fullmatch(record[0])
+        and isinstance(record[1], str) and _SAFE_POINT_ID.fullmatch(record[1])
+        and isinstance(record[2], str) and _SAFE_ID.fullmatch(record[2])
+    )
 
 
 def _bounded_tuple(value, limit: int, name: str) -> tuple:

@@ -1,6 +1,7 @@
 """Single-screen product panel for turning study material into Anki cards."""
 
 from pathlib import Path
+from types import SimpleNamespace
 import weakref
 
 from aqt import mw
@@ -26,7 +27,23 @@ from aqt.qt import (
     QWidget,
 )
 
-from ..intelligence import GenerationStage, IntelligenceLevel
+from ..intelligence import (
+    ContentDepth,
+    CoverageStatus,
+    DeckStyleProfile,
+    GenerationStage,
+    GenerationRunStatus,
+    IntelligenceLevel,
+    KnowledgeGapAssessment,
+    KnowledgePointPriority,
+    KnowledgeStatus,
+    apply_knowledge_gap_assessment,
+    assess_generation_coverage,
+    build_deck_style_query,
+    build_diagnostic_questions,
+    learning_intent_from_settings,
+    recommend_learning_intent,
+)
 from ..pipeline.ai_generation_limits import MAX_AI_MATERIAL_CHARS
 from ..pipeline.generation_settings import (
     GenerationSettings,
@@ -44,6 +61,7 @@ from ..pipeline.provider_endpoint_safety import (
     assess_provider_endpoint,
     endpoint_confirmation_key,
 )
+from ..pipeline.user_errors import get_user_error
 from ..pipeline.write_traceability import (
     SourceType,
     build_write_result_summary,
@@ -93,6 +111,7 @@ from .document_import_task_controller import (
     import_document_path_token,
 )
 from .document_intelligence_presenter import (
+    complete_batch_call_bounds,
     present_auto_recommendation,
     present_batch_intelligence_estimate,
     present_document_summary,
@@ -108,16 +127,25 @@ from .read_only_anki_targets import (
     BeginnerAnkiReadState,
     build_beginner_field_mapping_preview,
 )
+from .knowledge_gap_dialog import (
+    KnowledgeGapDialog,
+    KnowledgeGapResultHolder,
+)
+from .learning_intent_presenter import present_learning_plan
+from .learning_intent_selector import LearningIntentSelector
+from .read_only_deck_style import ReadOnlyDeckStyleSampler
 from .read_only_duplicate_check import (
     BeginnerDuplicatePreviewState,
     BeginnerDuplicateStatus,
 )
 from .product_i18n import DEFAULT_PRODUCT_LANGUAGE, product_text
 from .review_session_adapter import LegacyReviewSessionAdapter
+from .review_shortcuts import ReviewShortcutController
 from .source_location_presenter import present_source_location
 from .universal_document_generation_adapter import (
     BoundedProviderGenerationAdapter,
     build_imported_generation_run,
+    build_imported_knowledge_plan,
     drafts_from_generation_run,
 )
 from .workbench_factory import create_workbench_write_coordinator
@@ -175,6 +203,17 @@ class CardMakerPanel(QWidget):
         self._next_intelligence_request_id = 0
         self._active_provider_generation_adapter = None
         self._last_intelligence_run = None
+        self._collection = collection
+        self._deck_style_sampler = (
+            ReadOnlyDeckStyleSampler(collection) if collection is not None else None
+        )
+        self._deck_style_profile = DeckStyleProfile()
+        self._knowledge_gap_assessment = None
+        self._knowledge_gap_adjustment = None
+        self._review_context_by_candidate_id = {}
+        self._review_coverage_report = None
+        self._current_review_candidate_id = None
+        self._review_editing = False
         self.session = BeginnerFlowSession()
         self.workbench_store = WorkbenchSessionStore.from_legacy(self.session)
         self.review_use_cases = ReviewUseCases(
@@ -204,6 +243,21 @@ class CardMakerPanel(QWidget):
         self.setObjectName("CardMakerPanel")
         self.setMaximumWidth(1280)
         self._build_ui()
+        self._review_shortcut_controller = ReviewShortcutController(
+            self.cards_group,
+            current_candidate=self._current_review_candidate,
+            keep=lambda candidate_id: self._shortcut_set_decision(
+                candidate_id, "keep"
+            ),
+            discard=lambda candidate_id: self._shortcut_set_decision(
+                candidate_id, "discard"
+            ),
+            edit=self._edit_card,
+            previous=self._select_previous_review_candidate,
+            next=self._select_next_review_candidate,
+            enabled=self._review_shortcuts_enabled,
+            editing=lambda: self._review_editing,
+        )
         self._apply_preferences_to_controls()
         self._applying_preferences = False
         self.session.set_generation_settings(
@@ -346,6 +400,7 @@ class CardMakerPanel(QWidget):
         self.generation_title_label.setText(self.t("generation_settings"))
         self.create_panel_title.setText(self.t("create_cards_section"))
         self.card_mode_label.setText(self.t("card_mode"))
+        self.learning_intent_selector.set_language(self.language)
         self.intelligence_level_label.setText(self.t("intelligence_level"))
         self._retranslate_generation_settings()
         self._update_intelligence_estimate()
@@ -355,6 +410,7 @@ class CardMakerPanel(QWidget):
         self.empty_cards_title.setText(self.t("no_cards"))
         self.empty_cards_help.setText(self.t("no_cards_help"))
         self.review_required_label.setText(self.t("review_required"))
+        self.review_shortcuts_label.setText(self.t("review_shortcuts_hint"))
         self.discard_blocking_btn.setText(self.t("discard_blocking"))
         self.keep_clean_btn.setText(self.t("keep_clean"))
 
@@ -366,6 +422,10 @@ class CardMakerPanel(QWidget):
         self.source_mapping_label.setText(self.t("source_mapping"))
         self.duplicate_btn.setText(self.t("check_duplicates"))
         self._retranslate_combo_placeholders()
+        if self._last_intelligence_run is not None:
+            self._build_review_context_by_candidate_id(
+                self._last_intelligence_run
+            )
         self._render_cards()
         self._render_write_summary()
         self._render_status_messages()
@@ -398,6 +458,14 @@ class CardMakerPanel(QWidget):
             )
         ):
             self.intelligence_level_combo.setItemText(index, self.t(key))
+        for index, key in enumerate(
+            (
+                "content_depth_core",
+                "content_depth_standard",
+                "content_depth_detailed",
+            )
+        ):
+            self.content_depth_combo.setItemText(index, self.t(key))
         for combo, keys in (
             (
                 self.card_count_combo,
@@ -424,8 +492,12 @@ class CardMakerPanel(QWidget):
             for index, key in enumerate(keys):
                 combo.setItemText(index, self.t(key))
         self.card_count_label.setText(self.t("card_count"))
+        self.content_depth_label.setText(self.t("content_depth"))
         self.answer_length_label.setText(self.t("answer_length"))
         self.output_language_label.setText(self.t("output_language"))
+        self.deck_style_btn.setText(self.t("deck_style_action"))
+        self.knowledge_gap_btn.setText(self.t("knowledge_gap_action"))
+        self._render_deck_style_summary()
         self._toggle_plan_details(self.plan_detail_btn.isChecked())
         self._toggle_generation_settings(
             self.generation_settings_btn.isChecked()
@@ -837,6 +909,12 @@ class CardMakerPanel(QWidget):
         )
         layout.addWidget(self.card_mode_description_label)
 
+        self.learning_intent_selector = LearningIntentSelector(
+            self,
+            language=self.language,
+        )
+        layout.addWidget(self.learning_intent_selector)
+
         self.generation_settings_btn = QPushButton(
             self.t("more_options")
         )
@@ -872,6 +950,22 @@ class CardMakerPanel(QWidget):
             advanced_form,
             self.intelligence_level_label,
             self.intelligence_level_combo,
+        )
+        self.content_depth_combo = QComboBox()
+        for depth, key in (
+            (ContentDepth.CORE, "content_depth_core"),
+            (ContentDepth.STANDARD, "content_depth_standard"),
+            (ContentDepth.DETAILED, "content_depth_detailed"),
+        ):
+            self.content_depth_combo.addItem(self.t(key), depth.value)
+        self.content_depth_combo.setCurrentIndex(1)
+        self.content_depth_label = self._make_form_label(
+            self.t("content_depth")
+        )
+        self._add_form_row(
+            advanced_form,
+            self.content_depth_label,
+            self.content_depth_combo,
         )
         self.card_count_combo = QComboBox()
         for value, key in (
@@ -913,6 +1007,30 @@ class CardMakerPanel(QWidget):
         )
         advanced_layout.addLayout(advanced_form)
 
+        guidance_row = QHBoxLayout()
+        self.deck_style_btn = QPushButton(self.t("deck_style_action"))
+        self.deck_style_btn.setCheckable(True)
+        self._configure_secondary_button(self.deck_style_btn)
+        self.deck_style_btn.toggled.connect(self._on_deck_style_toggled)
+        self.knowledge_gap_btn = QPushButton(self.t("knowledge_gap_action"))
+        self.knowledge_gap_btn.setCheckable(True)
+        self._configure_secondary_button(self.knowledge_gap_btn)
+        self.knowledge_gap_btn.toggled.connect(
+            self._on_knowledge_gap_toggled
+        )
+        guidance_row.addWidget(self.deck_style_btn)
+        guidance_row.addWidget(self.knowledge_gap_btn)
+        guidance_row.addStretch()
+        advanced_layout.addLayout(guidance_row)
+        self.deck_style_summary_label = QLabel(self.t("deck_style_off"))
+        self.deck_style_summary_label.setProperty("role", "muted")
+        self.deck_style_summary_label.setWordWrap(True)
+        advanced_layout.addWidget(self.deck_style_summary_label)
+        self.knowledge_gap_help_label = QLabel()
+        self.knowledge_gap_help_label.setProperty("role", "muted")
+        self.knowledge_gap_help_label.setWordWrap(True)
+        advanced_layout.addWidget(self.knowledge_gap_help_label)
+
         self.intelligence_estimate_label = QLabel(
             self.t("intelligence_estimate_pending")
         )
@@ -945,10 +1063,16 @@ class CardMakerPanel(QWidget):
         self.card_mode_combo.currentIndexChanged.connect(
             self._on_generation_settings_changed
         )
+        self.learning_intent_selector.goal_combo.currentIndexChanged.connect(
+            self._on_generation_settings_changed
+        )
         self.intelligence_level_combo.currentIndexChanged.connect(
             self._on_intelligence_level_changed
         )
         self.card_count_combo.currentIndexChanged.connect(
+            self._on_generation_settings_changed
+        )
+        self.content_depth_combo.currentIndexChanged.connect(
             self._on_generation_settings_changed
         )
         self.answer_length_combo.currentIndexChanged.connect(
@@ -959,6 +1083,7 @@ class CardMakerPanel(QWidget):
         )
         self._update_card_mode_description()
         self._update_intelligence_estimate()
+        self._update_optional_guidance_availability()
         return self.generation_group
 
     def _build_cards_section(self, show_title=True):
@@ -974,6 +1099,15 @@ class CardMakerPanel(QWidget):
         self.review_required_label.setWordWrap(True)
         self.review_required_label.setVisible(False)
         layout.addWidget(self.review_required_label)
+        self.review_shortcuts_label = QLabel(self.t("review_shortcuts_hint"))
+        self.review_shortcuts_label.setProperty("role", "muted")
+        self.review_shortcuts_label.setVisible(False)
+        layout.addWidget(self.review_shortcuts_label)
+        self.review_coverage_label = QLabel()
+        self.review_coverage_label.setProperty("role", "status")
+        self.review_coverage_label.setWordWrap(True)
+        self.review_coverage_label.setVisible(False)
+        layout.addWidget(self.review_coverage_label)
         self.review_stats_label = QLabel()
         self.review_stats_label.setProperty("role", "muted")
         self.review_stats_label.setWordWrap(True)
@@ -1485,6 +1619,8 @@ class CardMakerPanel(QWidget):
         self._intelligent_generation_controller.invalidate()
         self._active_provider_generation_adapter = None
         self._last_intelligence_run = None
+        self._knowledge_gap_assessment = None
+        self._knowledge_gap_adjustment = None
         self.retry_failed_generation_btn.setVisible(False)
         self._clear_generated_state()
 
@@ -1615,6 +1751,7 @@ class CardMakerPanel(QWidget):
         )
         self.intelligence_level_combo.setEnabled(has_documents)
         self.plan_detail_btn.setEnabled(has_documents)
+        self._update_optional_guidance_availability()
         estimates = tuple(
             next(
                 (
@@ -1643,6 +1780,7 @@ class CardMakerPanel(QWidget):
                 if message_key == "paste_generation_behavior"
                 else ""
             )
+            self.learning_intent_selector.set_recommendation(None)
             return
         view = present_batch_intelligence_estimate(
             estimates,
@@ -1656,6 +1794,19 @@ class CardMakerPanel(QWidget):
             f"{view.level_label} · {view.call_range} · {view.detail}"
         )
         self.plan_detail_label.setText(view.confirmation_text)
+        first = self._document_import_queue.successful_results[0]
+        try:
+            recommendation = recommend_learning_intent(
+                first.document,
+                first.analysis,
+                depth=ContentDepth(
+                    self.content_depth_combo.currentData() or "standard"
+                ),
+            )
+        except (TypeError, ValueError):
+            recommendation = None
+        self.learning_intent_selector.set_recommendation(recommendation)
+        self._update_learning_plan_preview()
 
     def _confirm_intelligence_generation(self, estimate_view):
         level = self._current_intelligence_level()
@@ -1688,12 +1839,187 @@ class CardMakerPanel(QWidget):
         )
         return choice == buttons.Yes
 
+    def _update_optional_guidance_availability(self):
+        if not hasattr(self, "knowledge_gap_btn"):
+            return
+        has_documents = bool(self._document_import_queue.successful_results)
+        self.knowledge_gap_btn.setEnabled(has_documents)
+        if not has_documents and self.knowledge_gap_btn.isChecked():
+            self.knowledge_gap_btn.blockSignals(True)
+            self.knowledge_gap_btn.setChecked(False)
+            self.knowledge_gap_btn.blockSignals(False)
+        if not has_documents:
+            self._knowledge_gap_assessment = None
+            self._knowledge_gap_adjustment = None
+        self.knowledge_gap_help_label.setText(
+            "" if has_documents else self.t("knowledge_gap_paste_disabled")
+        )
+        has_valid_target_deck = (
+            hasattr(self, "deck_combo")
+            and self._collection is not None
+            and self._selected_deck() is not None
+        )
+        self.deck_style_btn.setEnabled(has_valid_target_deck)
+
+    def _on_knowledge_gap_toggled(self, _checked):
+        if self._applying_preferences:
+            return
+        self._knowledge_gap_assessment = None
+        self._knowledge_gap_adjustment = None
+        self.session.invalidate_document_intelligence_artifacts(
+            "knowledge_gap_changed"
+        )
+        self._after_upstream_change(render_material_count=False)
+        self._update_learning_plan_preview()
+
+    def _on_deck_style_toggled(self, enabled):
+        if self._applying_preferences:
+            return
+        if not enabled:
+            self._deck_style_profile = DeckStyleProfile()
+            self.session.invalidate_document_intelligence_artifacts(
+                "deck_style_changed"
+            )
+            self._render_deck_style_summary()
+            self._after_upstream_change(render_material_count=False)
+            return
+        deck = self._selected_deck()
+        if deck is None or self._deck_style_sampler is None:
+            self._reset_deck_style("deck_style_unavailable")
+            return
+        try:
+            query = build_deck_style_query(
+                enabled=True,
+                selected_deck_id=deck.id,
+                selected_deck_label=deck.name,
+                enable_real_sampling=True,
+            )
+            result = self._deck_style_sampler.sample(query)
+        except (TypeError, ValueError):
+            self._reset_deck_style("deck_style_sample_failed")
+            return
+        if not result.success:
+            code = (
+                "deck_style_unavailable"
+                if result.message_code == "deck_style_sample_unavailable"
+                else "deck_style_sample_failed"
+            )
+            self._reset_deck_style(code)
+            return
+        self._deck_style_profile = result.profile
+        self.session.invalidate_document_intelligence_artifacts(
+            "deck_style_changed"
+        )
+        self._render_deck_style_summary()
+        self._after_upstream_change(render_material_count=False)
+        self._update_learning_plan_preview()
+
+    def _reset_deck_style(self, error_code=None):
+        self._deck_style_profile = DeckStyleProfile()
+        if hasattr(self, "deck_style_btn"):
+            self.deck_style_btn.blockSignals(True)
+            self.deck_style_btn.setChecked(False)
+            self.deck_style_btn.blockSignals(False)
+        self._render_deck_style_summary(error_code)
+
+    def _render_deck_style_summary(self, error_code=None):
+        if not hasattr(self, "deck_style_summary_label"):
+            return
+        if error_code is not None:
+            error = get_user_error(error_code, self.language)
+            self.deck_style_summary_label.setText(
+                f"{error.message} {error.suggested_action}"
+            )
+            return
+        self.deck_style_summary_label.setText(
+            self.t(
+                "deck_style_ready"
+                if self._deck_style_profile.enabled
+                else "deck_style_off"
+            )
+        )
+
+    def _update_learning_plan_preview(self):
+        results = self._document_import_queue.successful_results
+        if not results:
+            return
+        try:
+            settings = self._current_generation_settings()
+            intent = learning_intent_from_settings(settings)
+            plan = build_imported_knowledge_plan(
+                results,
+                learning_intent=intent,
+            )
+            level = self._current_intelligence_level()
+            estimates = tuple(
+                next(
+                    estimate for estimate in result.estimates
+                    if estimate.level is level
+                )
+                for result in results
+            )
+            call_min, call_max = complete_batch_call_bounds(estimates)
+            estimate = SimpleNamespace(
+                estimated_card_min=sum(
+                    item.estimated_card_min for item in estimates
+                ),
+                estimated_card_max=sum(
+                    item.estimated_card_max for item in estimates
+                ),
+                estimated_call_min=call_min,
+                estimated_call_max=call_max,
+            )
+            gap_adjustment = self._knowledge_gap_adjustment
+            if (
+                gap_adjustment is not None
+                and gap_adjustment.original_plan != plan
+            ):
+                self._knowledge_gap_assessment = None
+                self._knowledge_gap_adjustment = None
+                gap_adjustment = None
+            view = present_learning_plan(
+                plan,
+                estimate,
+                language=self.language,
+                deck_style_profile=self._deck_style_profile,
+                gap_adjustment=gap_adjustment,
+            )
+        except (StopIteration, TypeError, ValueError):
+            return
+        summary = self.t(
+            "learning_plan_summary",
+            goal=view.goal_label,
+            depth=view.depth_label,
+            essential=view.essential_count,
+            important=view.important_count,
+            cards=view.candidate_range,
+            calls=view.call_range,
+            style=view.deck_style_summary,
+            gap=view.gap_summary,
+        )
+        confirmation = (
+            self._current_intelligence_estimate_view.confirmation_text
+            if self._current_intelligence_estimate_view is not None
+            else ""
+        )
+        self.plan_detail_label.setText(
+            f"{summary}\n{confirmation}" if confirmation else summary
+        )
+
     def _current_generation_settings(self):
+        count_settings = GenerationSettings(
+            card_count=self.card_count_combo.currentData(),
+        )
         return GenerationSettings(
             card_mode=self.card_mode_combo.currentData(),
             card_count=self.card_count_combo.currentData(),
             answer_length=self.answer_length_combo.currentData(),
             language=self.output_language_combo.currentData(),
+            learning_goal=self.learning_intent_selector.selected_goal().value,
+            content_depth=self.content_depth_combo.currentData(),
+            preferred_card_min=count_settings.preferred_card_min,
+            preferred_card_max=count_settings.preferred_card_max,
+            card_hard_max=count_settings.card_hard_max,
         )
 
     def _update_card_mode_description(self):
@@ -1708,6 +2034,8 @@ class CardMakerPanel(QWidget):
     def _on_generation_settings_changed(self, *unused):
         if self._applying_preferences:
             return
+        self._knowledge_gap_assessment = None
+        self._knowledge_gap_adjustment = None
         self._update_card_mode_description()
         self.session.set_generation_settings(
             self._current_generation_settings()
@@ -1754,6 +2082,7 @@ class CardMakerPanel(QWidget):
             return
 
         generation_settings = self._current_generation_settings()
+        deck_style_profile = self._deck_style_profile
         self.session.set_generation_settings(generation_settings)
         has_document_results = bool(
             self._document_import_queue.successful_results
@@ -1761,7 +2090,8 @@ class CardMakerPanel(QWidget):
         prepared_run = None
         if has_document_results:
             prepared_run = self._prepare_intelligent_generation_run(
-                generation_settings
+                generation_settings,
+                deck_style_profile=deck_style_profile,
             )
             if prepared_run is None:
                 self._refresh_product_state()
@@ -1795,6 +2125,7 @@ class CardMakerPanel(QWidget):
                 generation_settings,
                 confirmation_key,
                 run_snapshot=prepared_run,
+                deck_style_profile=deck_style_profile,
             )
             self._refresh_product_state()
             return
@@ -1810,6 +2141,7 @@ class CardMakerPanel(QWidget):
             material_text=material_text,
             runtime_settings=settings,
             generation_settings=generation_settings,
+            deck_style_profile=deck_style_profile,
             endpoint_confirmation_key=confirmation_key,
             on_complete=handle_completion,
         )
@@ -1822,6 +2154,7 @@ class CardMakerPanel(QWidget):
         confirmation_key,
         *,
         run_snapshot=None,
+        deck_style_profile=DeckStyleProfile(),
     ):
         run = run_snapshot
         if run is None:
@@ -1831,6 +2164,8 @@ class CardMakerPanel(QWidget):
                     generation_settings=generation_settings,
                     level=self._current_intelligence_level(),
                     request_id=self._next_intelligence_request_id + 1,
+                    learning_intent=learning_intent_from_settings(generation_settings),
+                    deck_style_profile=deck_style_profile,
                 )
             except (TypeError, ValueError):
                 self._set_generation_message("document_batch_too_complex")
@@ -1840,6 +2175,7 @@ class CardMakerPanel(QWidget):
             runtime_settings=settings,
             generation_settings=generation_settings,
             endpoint_confirmation_key=confirmation_key,
+            deck_style_profile=deck_style_profile,
         )
         self._active_provider_generation_adapter = adapter
         panel_reference = weakref.ref(self)
@@ -1867,13 +2203,82 @@ class CardMakerPanel(QWidget):
             on_complete=handle_completion,
         )
 
-    def _prepare_intelligent_generation_run(self, generation_settings):
+    def _prepare_intelligent_generation_run(
+        self,
+        generation_settings,
+        *,
+        deck_style_profile,
+    ):
+        try:
+            learning_intent = learning_intent_from_settings(
+                generation_settings
+            )
+            original_plan = build_imported_knowledge_plan(
+                self._document_import_queue.successful_results,
+                learning_intent=learning_intent,
+            )
+        except (TypeError, ValueError):
+            self._set_generation_message("document_batch_too_complex")
+            return None
+
+        assessment = None
+        adjusted_plan = original_plan
+        self._knowledge_gap_assessment = None
+        self._knowledge_gap_adjustment = None
+        if self.knowledge_gap_btn.isChecked():
+            try:
+                questions = build_diagnostic_questions(
+                    original_plan,
+                    max_questions=5,
+                )
+                if not 1 <= len(questions) <= 5:
+                    raise ValueError("knowledge_gap_unavailable")
+                gap_result_holder = KnowledgeGapResultHolder()
+                dialog = KnowledgeGapDialog(
+                    questions,
+                    language=self.language,
+                    parent=self,
+                    outcome_holder=gap_result_holder,
+                )
+                dialog.exec()
+                gap_outcome = gap_result_holder.outcome
+                assessment = KnowledgeGapAssessment.for_plan(
+                    original_plan,
+                    gap_outcome.assessment.statuses,
+                )
+                adjustment = apply_knowledge_gap_assessment(
+                    original_plan,
+                    assessment,
+                    include_mastered=gap_outcome.include_mastered,
+                )
+                adjusted_plan = adjustment.adjusted_plan
+                self._knowledge_gap_assessment = assessment
+                self._knowledge_gap_adjustment = adjustment
+            except Exception:
+                assessment = None
+                adjusted_plan = original_plan
+                self._knowledge_gap_assessment = None
+                self._knowledge_gap_adjustment = None
+                issue = get_user_error(
+                    "knowledge_gap_unavailable",
+                    self.language,
+                )
+                self.knowledge_gap_help_label.setText(
+                    f"{issue.message} {issue.suggested_action}"
+                )
+
+        self._update_learning_plan_preview()
+
         try:
             return build_imported_generation_run(
                 self._document_import_queue.successful_results,
                 generation_settings=generation_settings,
                 level=self._current_intelligence_level(),
                 request_id=self._next_intelligence_request_id + 1,
+                learning_intent=learning_intent,
+                plan_override=adjusted_plan,
+                deck_style_profile=deck_style_profile,
+                gap_assessment=assessment,
             )
         except (TypeError, ValueError):
             self._set_generation_message("document_batch_too_complex")
@@ -1901,7 +2306,25 @@ class CardMakerPanel(QWidget):
             run=run,
         )
         drafts = drafts_from_generation_run(run)
-        if completion.error_code is not None or not drafts:
+        plan_points = getattr(run.plan, "points", ())
+        successful_zero_card_run = (
+            completion.error_code is None
+            and run.stage is GenerationStage.COMPLETED
+            and run.status is GenerationRunStatus.COMPLETED
+            and not run.cards
+            and bool(plan_points)
+            and all(
+                type(point.desired_card_count) is int
+                and point.desired_card_count == 0
+                for point in plan_points
+            )
+        )
+        if successful_zero_card_run:
+            self.session.complete_ai_candidate_generation_without_cards()
+            self._review_context_by_candidate_id = {}
+            self._set_generation_message("knowledge_gap_no_cards_requested")
+            self._render_cards()
+        elif completion.error_code is not None or not drafts:
             self.session.record_ai_card_draft_error(
                 BeginnerAIGenerationState.PROVIDER_ERROR,
                 completion.error_code or "empty_cards",
@@ -1909,6 +2332,7 @@ class CardMakerPanel(QWidget):
             self._set_generation_message("generation_failed")
         else:
             self.session.apply_ai_candidate_card_drafts(drafts)
+            self._build_review_context_by_candidate_id(run)
             self._set_generation_message(
                 "generation_success",
                 count=len(self.session.candidate_card_previews),
@@ -2045,6 +2469,8 @@ class CardMakerPanel(QWidget):
             return
 
         self.session.apply_ai_candidate_card_drafts(result.drafts)
+        self._review_context_by_candidate_id = {}
+        self._review_coverage_report = None
         self.generation_progress_label.setText(
             stage_label(GenerationStage.COMPLETED, language=self.language)
         )
@@ -2058,9 +2484,12 @@ class CardMakerPanel(QWidget):
     def _render_cards(self):
         self._clear_layout(self.cards_layout)
         self.card_button_groups = {}
+        self._card_widgets_by_candidate_id = {}
         cards = self.session.candidate_card_previews
         if not cards:
             self.review_required_label.setVisible(False)
+            self.review_shortcuts_label.setVisible(False)
+            self.review_coverage_label.setVisible(False)
             self.review_stats_label.setVisible(False)
             self.quality_summary_label.setVisible(False)
             self.discard_blocking_btn.setVisible(False)
@@ -2071,6 +2500,7 @@ class CardMakerPanel(QWidget):
         self.cards_empty_widget.setVisible(False)
         self.cards_scroll.setVisible(True)
         self.review_required_label.setVisible(True)
+        self.review_shortcuts_label.setVisible(True)
         qualities = tuple(
             self.session.quality_for_candidate(card.id) for card in cards
         )
@@ -2121,6 +2551,20 @@ class CardMakerPanel(QWidget):
             back.setWordWrap(True)
             card_layout.addWidget(front)
             card_layout.addWidget(back)
+
+            review_context = self._review_context_by_candidate_id.get(card.id)
+            if review_context is not None:
+                priority_label = QLabel(review_context["priority"])
+                priority_label.setProperty("role", "status")
+                card_layout.addWidget(priority_label)
+                if review_context.get("gap_status") in {
+                    KnowledgeStatus.UNCERTAIN.value,
+                    KnowledgeStatus.NEEDS_REVIEW.value,
+                }:
+                    gap_hint = QLabel(self.t("knowledge_gap_uncertain_hint"))
+                    gap_hint.setProperty("role", "warning")
+                    gap_hint.setWordWrap(True)
+                    card_layout.addWidget(gap_hint)
 
             quality_label = QLabel(
                 self.t(f"quality_status_{quality.status}")
@@ -2233,8 +2677,192 @@ class CardMakerPanel(QWidget):
             actions.addStretch()
             card_layout.addLayout(actions)
             self.card_button_groups[card.id] = group
+            self._card_widgets_by_candidate_id[card.id] = card_group
             self.cards_layout.addWidget(card_group)
         self.cards_layout.addStretch()
+        if self._current_review_candidate_id not in {
+            card.id for card in cards
+        }:
+            self._current_review_candidate_id = cards[0].id
+        self._select_review_candidate(self._current_review_candidate_id)
+        self._update_review_coverage()
+
+    def _build_review_context_by_candidate_id(self, run):
+        plan = run.plan
+        if plan is None:
+            self._review_context_by_candidate_id = {}
+            return
+        point_by_id = {point.point_id: point for point in plan.points}
+        gap_statuses = dict(
+            run.settings_snapshot.get("gap_status_by_point_id", {})
+        )
+        contexts = {}
+        for card in self.session.candidate_card_previews:
+            point = point_by_id.get(card.knowledge_point_id)
+            if point is None:
+                continue
+            contexts[card.id] = {
+                "priority": self.t(f"priority_{point.priority.value}"),
+                "point_id": point.point_id,
+                "section_id": point.section_id,
+                "gap_status": gap_statuses.get(point.point_id),
+            }
+        self._review_context_by_candidate_id = contexts
+
+    def _update_review_coverage(self):
+        run = self._last_intelligence_run
+        contexts = self._review_context_by_candidate_id
+        if run is None or run.plan is None or not contexts:
+            self._review_coverage_report = None
+            self.review_coverage_label.setVisible(False)
+            return
+        cards = tuple(
+            {
+                "candidate_id": card.id,
+                "point_id": contexts[card.id]["point_id"],
+                "section_id": contexts[card.id]["section_id"],
+            }
+            for card in self.session.candidate_card_previews
+            if card.id in contexts
+        )
+        decisions = {
+            candidate_id: (
+                "keep"
+                if decision is BeginnerReviewDecision.LOOKS_GOOD
+                else "discard"
+                if decision is BeginnerReviewDecision.SKIP_FOR_NOW
+                else None
+            )
+            for candidate_id, decision in (
+                self.session.candidate_review_decisions.items()
+            )
+            if candidate_id in contexts
+        }
+        blocked = tuple(
+            card.id
+            for card in self.session.candidate_card_previews
+            if card.id in contexts
+            and self.session.quality_for_candidate(card.id).is_blocking
+        )
+        try:
+            coverage_points = (
+                *run.plan.points,
+                *run.plan.omitted_essential_points,
+            )
+            report = assess_generation_coverage(
+                coverage_points,
+                cards,
+                section_ids=tuple(
+                    dict.fromkeys(point.section_id for point in coverage_points)
+                ),
+                max_cards=run.plan.learning_intent.card_count.hard_max,
+                review_decisions=decisions,
+                blocked_candidate_ids=blocked,
+            )
+        except (TypeError, ValueError):
+            self._review_coverage_report = None
+            self.review_coverage_label.setVisible(False)
+            return
+        self._review_coverage_report = report
+        kept = sum(
+            result.status in {
+                CoverageStatus.COVERED,
+                CoverageStatus.PARTIALLY_COVERED,
+            }
+            for result in report.point_results
+        )
+        uncovered_essential = tuple(
+            result
+            for result in report.point_results
+            if result.priority is KnowledgePointPriority.ESSENTIAL
+            and result.status in {
+                CoverageStatus.MISSING,
+                CoverageStatus.DISCARDED,
+                CoverageStatus.BLOCKED,
+            }
+        )
+        single_discarded = (
+            len(cards) == 1
+            and decisions.get(cards[0]["candidate_id"]) == "discard"
+        )
+        uncovered_count = max(
+            len(uncovered_essential),
+            1 if single_discarded else 0,
+        )
+        summary = self.t(
+            "review_coverage_summary",
+            kept=kept,
+            uncovered=uncovered_count,
+        )
+        if uncovered_essential or single_discarded:
+            summary += "\n" + self.t("review_coverage_uncovered")
+        self._set_status_role(
+            self.review_coverage_label,
+            "warning" if uncovered_essential or single_discarded else "status",
+        )
+        self.review_coverage_label.setText(summary)
+        self.review_coverage_label.setVisible(True)
+
+    def _current_review_candidate(self):
+        candidate_id = self._current_review_candidate_id
+        return next(
+            (
+                card for card in self.session.candidate_card_previews
+                if card.id == candidate_id
+            ),
+            None,
+        )
+
+    def _review_shortcuts_enabled(self):
+        return bool(
+            not self._disposed
+            and self.session.candidate_card_previews
+            and not self._generation_controller.running
+            and not self._intelligent_generation_controller.running
+        )
+
+    def _shortcut_set_decision(self, candidate_id, decision):
+        if decision == "keep" and self.session.quality_for_candidate(
+            candidate_id
+        ).is_blocking:
+            return
+        self._set_card_decision(candidate_id, decision, True)
+        self._render_cards()
+
+    def _select_review_candidate(self, candidate_id):
+        if candidate_id not in self._card_widgets_by_candidate_id:
+            return
+        self._current_review_candidate_id = candidate_id
+        for current_id, widget in self._card_widgets_by_candidate_id.items():
+            widget.setProperty("selected", current_id == candidate_id)
+            widget.style().unpolish(widget)
+            widget.style().polish(widget)
+        self.cards_scroll.ensureWidgetVisible(
+            self._card_widgets_by_candidate_id[candidate_id]
+        )
+
+    def _select_previous_review_candidate(self, candidate_id):
+        self._move_review_candidate(candidate_id, -1)
+
+    def _select_next_review_candidate(self, candidate_id):
+        self._move_review_candidate(candidate_id, 1)
+
+    def _move_review_candidate(self, candidate_id, offset):
+        candidate_ids = tuple(
+            card.id for card in self.session.candidate_card_previews
+            if card.id in self._card_widgets_by_candidate_id
+        )
+        if not candidate_ids:
+            return
+        try:
+            current_index = candidate_ids.index(candidate_id)
+        except ValueError:
+            current_index = 0
+        target_index = max(
+            0,
+            min(len(candidate_ids) - 1, current_index + offset),
+        )
+        self._select_review_candidate(candidate_ids[target_index])
 
     def _discard_blocking_cards(self):
         discarded = self.review_use_cases.discard_blocking()
@@ -2251,7 +2879,12 @@ class CardMakerPanel(QWidget):
             self._refresh_product_state()
 
     def _copy_card(self, card_id):
-        self.session.copy_candidate(card_id)
+        source_context = self._review_context_by_candidate_id.get(card_id)
+        copied_id = self.session.copy_candidate(card_id)
+        if source_context is not None:
+            self._review_context_by_candidate_id[copied_id] = dict(
+                source_context
+            )
         self._clear_duplicate_state()
         self._render_cards()
         self._refresh_product_state()
@@ -2265,29 +2898,37 @@ class CardMakerPanel(QWidget):
     def _set_card_decision(self, card_id, decision, checked):
         if not checked:
             return
+        self._select_review_candidate(card_id)
         self.review_use_cases.set_decision(card_id, decision)
         self._clear_duplicate_state()
+        self._update_review_coverage()
         self._refresh_product_state()
 
     def _edit_card(self, card_id):
+        self._select_review_candidate(card_id)
         card = next(
             item
             for item in self.session.candidate_card_previews
             if item.id == card_id
         )
-        dialog = CardEditDialog(
-            card.front_preview,
-            card.back_preview,
-            self.language,
-            self,
-        )
-        if not dialog.exec():
-            return
-        front, back = dialog.values()
-        self.review_use_cases.replace_content(card_id, front, back)
-        self._clear_duplicate_state()
-        self._render_cards()
-        self._refresh_product_state()
+        self._review_editing = True
+        try:
+            dialog = CardEditDialog(
+                card.front_preview,
+                card.back_preview,
+                self.language,
+                self,
+            )
+            if not dialog.exec():
+                return
+            front, back = dialog.values()
+            self.review_use_cases.replace_content(card_id, front, back)
+            self._clear_duplicate_state()
+            self._render_cards()
+            self._update_review_coverage()
+            self._refresh_product_state()
+        finally:
+            self._review_editing = False
 
     def _read_anki_targets(self):
         self.session.clear_anki_target_selection()
@@ -2317,11 +2958,19 @@ class CardMakerPanel(QWidget):
         self._clear_field_options()
 
     def _on_deck_changed(self, _index):
+        had_deck_style = self._deck_style_profile.enabled
+        self._reset_deck_style()
         deck = self._selected_deck()
         if deck is None:
             self.session.clear_anki_deck_selection()
         else:
             self.session.select_anki_deck(deck.id, deck.name)
+        self._update_optional_guidance_availability()
+        if had_deck_style:
+            self.session.invalidate_document_intelligence_artifacts(
+                "deck_style_target_changed"
+            )
+            self._after_upstream_change(render_material_count=False)
         self._update_mapping()
 
     def _on_note_type_changed(self, _index):
@@ -2711,6 +3360,11 @@ class CardMakerPanel(QWidget):
         self._intelligent_generation_controller.invalidate()
         self._last_intelligence_run = None
         self._active_provider_generation_adapter = None
+        self._knowledge_gap_assessment = None
+        self._knowledge_gap_adjustment = None
+        self._review_context_by_candidate_id = {}
+        self._review_coverage_report = None
+        self._current_review_candidate_id = None
         if hasattr(self, "retry_failed_generation_btn"):
             self.retry_failed_generation_btn.setVisible(False)
         if hasattr(self, "generation_progress_label"):
@@ -2728,6 +3382,9 @@ class CardMakerPanel(QWidget):
         self._refresh_product_state()
 
     def _clear_generated_state(self):
+        self._review_context_by_candidate_id = {}
+        self._review_coverage_report = None
+        self._current_review_candidate_id = None
         self._clear_duplicate_state()
         self._set_write_message()
 
@@ -2839,11 +3496,19 @@ class CardMakerPanel(QWidget):
 
     def discard_session(self):
         self._disposed = True
+        self._review_shortcut_controller.dispose()
         self._generation_controller.close()
         self._intelligent_generation_controller.close()
         self._document_import_controller.close()
         self._active_provider_generation_adapter = None
         self._last_intelligence_run = None
+        self._review_context_by_candidate_id = {}
+        self._review_coverage_report = None
+        self._current_review_candidate_id = None
+        self._deck_style_profile = DeckStyleProfile()
+        self._knowledge_gap_assessment = None
+        self._knowledge_gap_adjustment = None
+        self._collection = None
         self._document_queue_owns_material = False
         self._pending_document_import_requests.clear()
         self._endpoint_confirmations.clear()

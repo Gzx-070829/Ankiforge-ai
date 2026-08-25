@@ -62,6 +62,11 @@ def estimate_generation(
         card_min = base_points
         card_max = min(96, max(card_min, math.ceil(base_points * 1.5)))
 
+    if plan is not None and base_points:
+        preference = plan.learning_intent.card_count
+        card_min = min(preference.hard_max, max(card_min, preference.preferred_min))
+        card_max = min(preference.hard_max, max(card_min, min(card_max, preference.preferred_max)))
+
     call_min, call_max = {
         IntelligenceLevel.FAST: (1, 3),
         IntelligenceLevel.STANDARD: (3, 8),

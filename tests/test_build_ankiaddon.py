@@ -27,6 +27,12 @@ class BuildAnkiAddonTests(unittest.TestCase):
             "temp/conversion.html",
             "tools/pandoc.exe",
             "docs/release.md",
+            "research/learning_intent_notes.md",
+            "raw_samples/diagnostic_answers.json",
+            "diagnostics/session_answers.json",
+            "optional_dependencies/pandoc.exe",
+            "backups/runtime.py",
+            "logs/provider.log",
             "user_files/preferences.json",
             "user_files/.preferences.json.tmp",
             "user_files/window_state.json",
@@ -38,9 +44,33 @@ class BuildAnkiAddonTests(unittest.TestCase):
             "debug.log",
             "credentials.json",
             "certificate.pem",
+            "native/provider.dll",
+            "weights/model.onnx",
         )
 
         for path in paths:
+            with self.subTest(path=path):
+                self.assertIsNotNone(_blocked_reason(PurePosixPath(path)))
+
+    def test_allowed_suffixes_cannot_bypass_forbidden_directory_contract(self):
+        forbidden_paths = (
+            "native/adapter.py",
+            "natives/adapter.py",
+            "model/metadata.json",
+            "models/metadata.json",
+            "screen/mock.png",
+            "screens/mock.png",
+            "screenshot/mock.png",
+            "screenshots/mock.png",
+            "log/provider.json",
+            "logs/provider.json",
+            "config/settings.json",
+            "configs/settings.json",
+            "secret/local.json",
+            "secrets/local.json",
+        )
+
+        for path in forbidden_paths:
             with self.subTest(path=path):
                 self.assertIsNotNone(_blocked_reason(PurePosixPath(path)))
 
@@ -51,6 +81,9 @@ class BuildAnkiAddonTests(unittest.TestCase):
             "manifest.json",
             "ui/card_maker_panel.py",
             "ui/file_drop_text_edit.py",
+            "ui/screens.py",
+            "pipeline/model.py",
+            "ui/config.py",
             "theme/style.css",
         ):
             with self.subTest(path=path):

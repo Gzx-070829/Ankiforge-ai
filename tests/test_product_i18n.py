@@ -11,6 +11,21 @@ from ankiforge_ai.ui.product_i18n import (
 
 
 class ProductI18nTests(unittest.TestCase):
+    def test_learning_intent_labels_are_exact_and_catalogs_stay_in_parity(self):
+        expected_zh = {
+            "learning_goal_core": "快速掌握核心",
+            "learning_goal_systematic": "系统学习",
+            "learning_goal_exam": "考试复习",
+            "learning_goal_deep": "深度理解",
+            "content_depth_core": "核心",
+            "content_depth_standard": "标准",
+            "content_depth_detailed": "详细",
+        }
+        for key, value in expected_zh.items():
+            with self.subTest(key=key):
+                self.assertEqual(PRODUCT_COPY["zh"][key], value)
+        self.assertEqual(set(PRODUCT_COPY["zh"]), set(PRODUCT_COPY["en"]))
+
     def test_default_language_is_chinese(self):
         self.assertEqual(DEFAULT_PRODUCT_LANGUAGE, "zh")
         self.assertEqual(PRODUCT_LANGUAGES, ("zh", "en"))

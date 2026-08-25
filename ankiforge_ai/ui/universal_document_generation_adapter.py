@@ -5,18 +5,32 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
 from ..document import SourceSpan, source_span_from_chunk
 from ..intelligence import (
     CallPurpose,
+    CoverageStatus,
     GenerationRun,
     IntelligenceLevel,
     KnowledgePlan,
+    KnowledgeGapAssessment,
+    KnowledgePointPriority,
+    LearningIntent,
+    DECK_STYLE_PREFERENCE_ROLE,
+    DeckStyleProfile,
     create_generation_run,
+    build_safe_run_settings_snapshot,
+    knowledge_gap_status_payload,
+    learning_intent_from_settings,
 )
-from ..intelligence.planning import build_local_knowledge_plan
+from ..intelligence.planning import (
+    OmittedKnowledgePointRecord,
+    build_knowledge_plan_id,
+    build_local_knowledge_plan,
+)
 from ..pipeline.generation_settings import (
     GenerationSettings,
     card_limit_for_settings,
@@ -119,6 +133,7 @@ class BoundedProviderGenerationAdapter:
         repr=False,
         compare=False,
     )
+    deck_style_profile: DeckStyleProfile = DeckStyleProfile()
 
     def __post_init__(self) -> None:
         if not isinstance(
@@ -128,6 +143,8 @@ class BoundedProviderGenerationAdapter:
             raise TypeError("runtime_settings must be provider runtime settings")
         if not isinstance(self.generation_settings, GenerationSettings):
             raise TypeError("generation_settings must be GenerationSettings")
+        if not isinstance(self.deck_style_profile, DeckStyleProfile):
+            raise TypeError("deck_style_profile must be a DeckStyleProfile")
         if not callable(self.provider_client_factory):
             raise TypeError("provider_client_factory must be callable")
 
@@ -154,27 +171,40 @@ class BoundedProviderGenerationAdapter:
         run: GenerationRun,
         chunk_ids,
     ) -> dict[str, tuple[dict[str, str], ...]]:
+        self._require_deck_style_match(run)
         selected_ids = _validate_selected_chunks(run, chunk_ids)
         _require_reserved(run, CallPurpose.GENERATE)
         plan = _require_plan(run)
-        points = tuple(
+        candidate_points = tuple(
             point
             for point in plan.points
-            if set(point.source_chunk_ids) & set(selected_ids)
+            if point.source_chunk_ids[0] in selected_ids
         )
-        if not points:
-            raise ValueError("selected chunks have no knowledge points")
-        max_cards = self._cards_for_batch(run, selected_ids)
+        point_quotas = self._remaining_point_quotas(
+            run,
+            candidate_points,
+        )
+        if not point_quotas:
+            return {chunk_id: () for chunk_id in selected_ids}
+        points = tuple(
+            point
+            for point in candidate_points
+            if point.point_id in point_quotas
+        )
+        max_cards = sum(point_quotas.values())
         payload = self._complete(
             purpose="generate",
             system_prompt=(
                 "Create source-grounded Anki cards. Return JSON only. "
                 + _SETTINGS_INSTRUCTION
-                + "Use only the supplied point IDs and evidence."
+                + "Use only the supplied point IDs and evidence. Never exceed "
+                "desired_card_count for any point."
             ),
             user_prompt=json.dumps(
                 {
                     "generation_settings": self.generation_settings.to_safe_dict(),
+                    "deck_style": self._deck_style_preference(),
+                    "learning_intent": plan.learning_intent.to_safe_dict(),
                     "schema": {
                         "cards": [
                             {
@@ -190,6 +220,10 @@ class BoundedProviderGenerationAdapter:
                         {
                             "point_id": point.point_id,
                             "title": point.title[:160],
+                            "priority": point.priority.value,
+                            "desired_card_count": point_quotas[
+                                point.point_id
+                            ],
                             "recommended_template": point.recommended_template,
                             "card_template": _effective_card_template(
                                 self.generation_settings,
@@ -213,14 +247,21 @@ class BoundedProviderGenerationAdapter:
             payload,
             selected_chunk_ids=selected_ids,
             allowed_point_ids={point.point_id for point in points},
+            point_card_limits=point_quotas,
             max_cards=max_cards,
         )
 
     def planner_callback(self, run: GenerationRun) -> KnowledgePlan:
         """Make the optional planner call and safely fall back to local order."""
 
+        self._require_deck_style_match(run)
         _require_reserved(run, CallPurpose.PLANNER)
         plan = _require_plan(run)
+        eligible_points = tuple(
+            point for point in plan.points if point.desired_card_count > 0
+        )
+        if not eligible_points:
+            return plan
         try:
             payload = self._complete(
                 purpose="planner",
@@ -234,12 +275,16 @@ class BoundedProviderGenerationAdapter:
                         "generation_settings": (
                             self.generation_settings.to_safe_dict()
                         ),
+                        "learning_intent": plan.learning_intent.to_safe_dict(),
                         "schema": {"point_ids": ["point-id"]},
                         "points": [
                             {
                                 "point_id": point.point_id,
                                 "title": point.title[:100],
-                                "priority": point.priority,
+                                "priority": point.priority.value,
+                                "desired_card_count": (
+                                    point.desired_card_count
+                                ),
                                 "recommended_template": (
                                     point.recommended_template
                                 ),
@@ -254,34 +299,56 @@ class BoundedProviderGenerationAdapter:
                                     max_chars=120,
                                 ),
                             }
-                            for point in plan.points
+                            for point in eligible_points
                         ],
                     },
                     ensure_ascii=False,
                 ),
             )
-            point_ids = _planner_point_ids(payload, plan)
+            point_ids = _planner_point_ids(
+                payload,
+                plan,
+                allowed_point_ids={
+                    point.point_id for point in eligible_points
+                },
+            )
         except Exception:
             return plan
         by_id = {point.point_id: point for point in plan.points}
-        ordered = tuple(by_id[point_id] for point_id in point_ids)
-        ordered += tuple(
-            point for point in plan.points if point.point_id not in point_ids
+        ordered_eligible = tuple(by_id[point_id] for point_id in point_ids)
+        ordered_eligible += tuple(
+            point
+            for point in eligible_points
+            if point.point_id not in point_ids
         )
-        digest = hashlib.sha256(
-            "\x1f".join(point.point_id for point in ordered).encode("utf-8")
-        ).hexdigest()[:16]
+        eligible_iterator = iter(ordered_eligible)
+        ordered = tuple(
+            point
+            if point.desired_card_count == 0
+            else next(eligible_iterator)
+            for point in plan.points
+        )
         return KnowledgePlan(
-            plan_id=f"plan-{digest}",
+            plan_id=build_knowledge_plan_id(
+                document_id=plan.document_id,
+                source="llm",
+                learning_intent=plan.learning_intent,
+                planning_version=plan.planning_version,
+                point_ids=(point.point_id for point in ordered),
+            ),
             document_id=plan.document_id,
             source="llm",
             chunk_ids=plan.chunk_ids,
             points=ordered,
+            omitted_essential_points=plan.omitted_essential_points,
+            learning_intent=plan.learning_intent,
+            planning_version=plan.planning_version,
         )
 
     def critic_callback(self, run: GenerationRun) -> dict[str, dict]:
         """Return bounded model decisions; local rules remain authoritative."""
 
+        self._require_deck_style_match(run)
         _require_reserved(run, CallPurpose.CRITIC)
         if not run.cards:
             return {}
@@ -302,6 +369,7 @@ class BoundedProviderGenerationAdapter:
                         "generation_settings": (
                             self.generation_settings.to_safe_dict()
                         ),
+                        "learning_intent": plan.learning_intent.to_safe_dict(),
                         "schema": {
                             "decisions": [
                                 {
@@ -362,6 +430,9 @@ class BoundedProviderGenerationAdapter:
             user_prompt=json.dumps(
                 {
                     "generation_settings": self.generation_settings.to_safe_dict(),
+                    "learning_intent": learning_intent_from_settings(
+                        self.generation_settings
+                    ).to_safe_dict(),
                     "schema": {
                         "candidate_id": "card-id",
                         "point_id": "point-id",
@@ -389,14 +460,16 @@ class BoundedProviderGenerationAdapter:
     ) -> dict[str, tuple[dict[str, str], ...]]:
         """Make the single controller-reserved Deep coverage supplement call."""
 
+        self._require_deck_style_match(run)
         _require_reserved(run, CallPurpose.SUPPLEMENT)
         plan = _require_plan(run)
         selected = tuple(point_ids)
-        points = tuple(
+        candidate_points = tuple(
             point for point in plan.points if point.point_id in selected
         )[:10]
         if (
-            not points
+            not candidate_points
+            or len(candidate_points) != len(selected)
             or len(set(selected)) != len(selected)
         ):
             raise ValueError("supplement points are invalid")
@@ -406,7 +479,19 @@ class BoundedProviderGenerationAdapter:
         )
         if remaining_card_slots < 1:
             raise ValueError("generation card limit reached")
-        max_cards = min(len(points), 10, remaining_card_slots)
+        point_quotas = self._remaining_point_quotas(
+            run,
+            candidate_points,
+            per_call_limit=min(10, remaining_card_slots),
+        )
+        if not point_quotas:
+            raise ValueError("supplement points have no remaining quota")
+        points = tuple(
+            point
+            for point in candidate_points
+            if point.point_id in point_quotas
+        )
+        max_cards = sum(point_quotas.values())
         selected_chunks = tuple(
             dict.fromkeys(
                 chunk_id
@@ -422,11 +507,14 @@ class BoundedProviderGenerationAdapter:
             system_prompt=(
                 "Create only missing source-grounded Anki cards. "
                 + _SETTINGS_INSTRUCTION
-                + "Return JSON only."
+                + "Return JSON only. Never exceed desired_card_count for any "
+                "point."
             ),
             user_prompt=json.dumps(
                 {
                     "generation_settings": self.generation_settings.to_safe_dict(),
+                    "deck_style": self._deck_style_preference(),
+                    "learning_intent": plan.learning_intent.to_safe_dict(),
                     "schema": {
                         "cards": [
                             {
@@ -442,6 +530,10 @@ class BoundedProviderGenerationAdapter:
                         {
                             "point_id": point.point_id,
                             "title": point.title[:160],
+                            "priority": point.priority.value,
+                            "desired_card_count": point_quotas[
+                                point.point_id
+                            ],
                             "recommended_template": point.recommended_template,
                             "card_template": _effective_card_template(
                                 self.generation_settings,
@@ -464,7 +556,8 @@ class BoundedProviderGenerationAdapter:
             run,
             payload,
             selected_chunk_ids=selected_chunks,
-            allowed_point_ids=set(selected),
+            allowed_point_ids=set(point_quotas),
+            point_card_limits=point_quotas,
             max_cards=max_cards,
         )
 
@@ -482,26 +575,37 @@ class BoundedProviderGenerationAdapter:
         result = self.generate_batch(run, (chunk_id,))
         return result.get(chunk_id, ())
 
-    def _cards_for_batch(
+    def _remaining_point_quotas(
         self,
         run: GenerationRun,
-        selected_ids: tuple[str, ...],
-    ) -> int:
-        batches = self.generation_batches(run)
-        total = card_limit_for_settings(self.generation_settings)
-        remaining = total - len(run.cards)
-        if remaining < 1:
-            raise ValueError("card limit reached")
-        if selected_ids not in batches:
-            quota = max(
-                1,
-                min(total, (total + len(run.chunks) - 1) // len(run.chunks)),
+        points,
+        *,
+        per_call_limit: int = 10,
+    ) -> dict[str, int]:
+        plan = _require_plan(run)
+        total_limit = min(
+            card_limit_for_settings(self.generation_settings),
+            plan.learning_intent.card_count.hard_max,
+        )
+        allocated = _allocated_point_card_quotas(plan, total_limit)
+        generated = Counter(
+            _card_value(card, "point_id") for card in run.cards
+        )
+        remaining_in_call = per_call_limit
+        quotas = {}
+        for point in points:
+            remaining_for_point = max(
+                0,
+                allocated.get(point.point_id, 0)
+                - generated[point.point_id],
             )
-        else:
-            batch_index = batches.index(selected_ids)
-            base, remainder = divmod(total, len(batches))
-            quota = max(1, base + (1 if batch_index < remainder else 0))
-        return min(remaining, quota)
+            quota = min(remaining_for_point, remaining_in_call)
+            if quota:
+                quotas[point.point_id] = quota
+                remaining_in_call -= quota
+            if remaining_in_call == 0:
+                break
+        return quotas
 
     def _complete(self, **kwargs):
         validate_ai_material_text(
@@ -517,6 +621,31 @@ class BoundedProviderGenerationAdapter:
             **kwargs,
         )
 
+    def _deck_style_preference(self) -> dict:
+        return {
+            "role": DECK_STYLE_PREFERENCE_ROLE,
+            "aggregate": self.deck_style_profile.to_provider_payload(),
+        }
+
+    def _require_deck_style_match(self, run: GenerationRun) -> None:
+        _require_run(run)
+        snapshot_style = run.settings_snapshot.get(
+            "deck_style",
+            {"enabled": False},
+        )
+        if not isinstance(snapshot_style, Mapping):
+            raise ValueError("deck_style_profile_mismatch")
+        role = snapshot_style.get("role")
+        if role not in (None, DECK_STYLE_PREFERENCE_ROLE):
+            raise ValueError("deck_style_profile_mismatch")
+        aggregate = {
+            key: value
+            for key, value in snapshot_style.items()
+            if key != "role"
+        }
+        if aggregate != self.deck_style_profile.to_provider_payload():
+            raise ValueError("deck_style_profile_mismatch")
+
     def __repr__(self) -> str:
         return (
             "BoundedProviderGenerationAdapter("
@@ -531,67 +660,51 @@ def build_imported_generation_run(
     generation_settings: GenerationSettings,
     level: IntelligenceLevel | str,
     request_id: int,
+    learning_intent: LearningIntent | None = None,
+    plan_override: KnowledgePlan | None = None,
+    deck_style_profile: DeckStyleProfile = DeckStyleProfile(),
+    gap_assessment: KnowledgeGapAssessment | None = None,
 ) -> GenerationRun:
-    selected = tuple(results)
-    if not selected or not all(
-        isinstance(result, DocumentImportWorkerResult) for result in selected
-    ):
-        raise ValueError("results must contain imported document results")
     if not isinstance(generation_settings, GenerationSettings):
         raise TypeError("generation_settings must be GenerationSettings")
+    if not isinstance(deck_style_profile, DeckStyleProfile):
+        raise TypeError("deck_style_profile must be a DeckStyleProfile")
+    if gap_assessment is not None and not isinstance(gap_assessment, KnowledgeGapAssessment):
+        raise TypeError("gap_assessment must be a KnowledgeGapAssessment or None")
     try:
         normalized_level = IntelligenceLevel(level)
     except (TypeError, ValueError):
         raise ValueError("level must be fast, standard, or deep") from None
+    selected = _validated_import_results(results)
+    resolved_intent = (
+        learning_intent_from_settings(generation_settings)
+        if learning_intent is None else learning_intent
+    )
+    if not isinstance(resolved_intent, LearningIntent):
+        raise TypeError("learning_intent must be a LearningIntent")
+    plan = (
+        build_imported_knowledge_plan(selected, learning_intent=resolved_intent)
+        if plan_override is None else _validated_plan_override(
+            plan_override, selected, learning_intent=resolved_intent
+        )
+    )
+    if (
+        gap_assessment is not None
+        and gap_assessment.statuses
+        and not gap_assessment.belongs_to(plan)
+    ):
+        raise ValueError("gap_assessment session does not match the plan")
+    if gap_assessment is not None and not set(
+        knowledge_gap_status_payload(gap_assessment)
+    ).issubset({point.point_id for point in plan.points}):
+        raise ValueError("gap_assessment references points outside the plan")
     chunks = tuple(chunk for result in selected for chunk in result.chunks)
-    if not chunks or len(chunks) > 48:
-        raise ValueError("document_too_complex")
-    if len({chunk.chunk_id for chunk in chunks}) != len(chunks):
-        raise ValueError("duplicate chunk identity")
-    local_plans = tuple(
-        build_local_knowledge_plan(
-            result.document,
-            result.chunks,
-            result.analysis,
-        )
-        for result in selected
-    )
-    points = tuple(
-        replace(
-            point,
-            section_id=(
-                "batch-section-"
-                + hashlib.sha256(
-                    f"{result.document.document_id}\x1f"
-                    f"{point.section_id}".encode("utf-8")
-                ).hexdigest()[:16]
-            ),
-        )
-        for result, plan in zip(selected, local_plans)
-        for point in plan.points
-    )
-    if not points or len(points) > 96:
-        raise ValueError("planning_failed")
-    digest_input = "\x1f".join(
-        (
-            *(result.document.document_id for result in selected),
-            *(chunk.chunk_id for chunk in chunks),
-            *(chunk.text for chunk in chunks),
-        )
-    )
-    digest = hashlib.sha256(digest_input.encode("utf-8")).hexdigest()
+    digest = _batch_digest(selected, chunks)
     document_id = f"batch-{digest[:16]}"
-    plan = KnowledgePlan(
-        plan_id=f"plan-{digest[16:32]}",
-        document_id=document_id,
-        source="local",
-        chunk_ids=tuple(chunk.chunk_id for chunk in chunks),
-        points=points,
-    )
     source_span_by_point_id = _build_source_span_map(
         selected,
         chunks,
-        points,
+        plan.points,
         batch_document_id=document_id,
     )
     run = create_generation_run(
@@ -608,15 +721,193 @@ def build_imported_generation_run(
                 for point_id, span in source_span_by_point_id.items()
             },
         },
-        settings_snapshot={
-            **generation_settings.to_safe_dict(),
-            "intelligence_level": normalized_level.value,
-            "document_count": len(selected),
-        },
+        settings_snapshot=build_safe_run_settings_snapshot(
+            generation_settings=generation_settings.to_safe_dict(),
+            learning_intent=resolved_intent,
+            intelligence_level=normalized_level,
+            document_count=len(selected),
+            deck_style_payload=deck_style_profile.to_provider_payload(),
+            gap_status_by_point_id=(
+                knowledge_gap_status_payload(gap_assessment)
+                if gap_assessment is not None else None
+            ),
+        ),
         level=normalized_level,
         chunk_ids=plan.chunk_ids,
     )
     return replace(run, plan=plan)
+
+
+def _validated_plan_override(
+    plan: KnowledgePlan,
+    selected,
+    *,
+    learning_intent: LearningIntent,
+) -> KnowledgePlan:
+    if not isinstance(plan, KnowledgePlan):
+        raise TypeError("plan_override must be a KnowledgePlan")
+    chunks = tuple(chunk for result in selected for chunk in result.chunks)
+    digest = _batch_digest(selected, chunks)
+    document_id = f"batch-{digest[:16]}"
+    if (
+        plan.document_id != document_id
+        or plan.learning_intent != learning_intent
+        or plan.chunk_ids != tuple(chunk.chunk_id for chunk in chunks)
+        or not plan.points
+    ):
+        raise ValueError("plan_override does not match the selected batch")
+    return plan
+
+
+def build_imported_knowledge_plan(
+    results,
+    *,
+    learning_intent: LearningIntent,
+) -> KnowledgePlan:
+    selected = _validated_import_results(results)
+    if not isinstance(learning_intent, LearningIntent):
+        raise TypeError("learning_intent must be a LearningIntent")
+    chunks = tuple(chunk for result in selected for chunk in result.chunks)
+    local_plans = tuple(
+        build_local_knowledge_plan(
+            result.document,
+            result.chunks,
+            result.analysis,
+            learning_intent=learning_intent,
+        )
+        for result in selected
+    )
+    batch_points_by_source = tuple(
+        tuple(
+            replace(
+                point,
+                section_id=_batch_section_id(
+                    result.document.document_id,
+                    point.section_id,
+                ),
+            )
+            for point in plan.points
+        )
+        for result, plan in zip(selected, local_plans)
+    )
+    all_points = tuple(
+        point for source_points in batch_points_by_source for point in source_points
+    )
+    points = _select_balanced_batch_points(
+        batch_points_by_source,
+        hard_max=learning_intent.card_count.hard_max,
+    )
+    if not points or len(points) > 96:
+        raise ValueError("planning_failed")
+    digest = _batch_digest(selected, chunks)
+    document_id = f"batch-{digest[:16]}"
+    selected_ids = {point.point_id for point in points}
+    omitted_candidates = (
+        *(
+            OmittedKnowledgePointRecord(
+                knowledge_point_id=point.point_id,
+                section_id=point.section_id,
+                source_chunk_ids=point.source_chunk_ids,
+                learning_goal=point.learning_goal,
+                priority=KnowledgePointPriority.ESSENTIAL,
+                coverage_status=CoverageStatus.MISSING,
+                reason_code=point.reason_code,
+            )
+            for point in all_points
+            if point.point_id not in selected_ids
+            if point.priority is KnowledgePointPriority.ESSENTIAL
+        ),
+        *(
+            replace(
+                record,
+                section_id=_batch_section_id(
+                    result.document.document_id,
+                    record.section_id,
+                ),
+            )
+            for result, plan in zip(selected, local_plans)
+            for record in plan.omitted_essential_points
+        ),
+    )
+    omitted = []
+    omitted_ids = set()
+    for record in omitted_candidates:
+        if record.point_id in selected_ids or record.point_id in omitted_ids:
+            continue
+        omitted_ids.add(record.point_id)
+        omitted.append(record)
+    return KnowledgePlan(
+        plan_id=build_knowledge_plan_id(
+            document_id=document_id,
+            source="local",
+            learning_intent=learning_intent,
+            planning_version="v0.16",
+            point_ids=(point.point_id for point in points),
+        ),
+        document_id=document_id,
+        source="local",
+        chunk_ids=tuple(chunk.chunk_id for chunk in chunks),
+        points=points,
+        omitted_essential_points=tuple(omitted),
+        learning_intent=learning_intent,
+    )
+
+
+def _select_balanced_batch_points(points_by_source, *, hard_max: int):
+    """Apply one priority-first cap while round-robining equally ranked sources."""
+    selected = []
+    for priority in (
+        KnowledgePointPriority.ESSENTIAL,
+        KnowledgePointPriority.IMPORTANT,
+        KnowledgePointPriority.OPTIONAL,
+    ):
+        source_bands = tuple(
+            tuple(point for point in points if point.priority is priority)
+            for points in points_by_source
+        )
+        for source_rank in range(
+            max((len(points) for points in source_bands), default=0)
+        ):
+            for points in source_bands:
+                if source_rank < len(points):
+                    selected.append(points[source_rank])
+                    if len(selected) == hard_max:
+                        return tuple(selected)
+    return tuple(selected)
+
+
+def _batch_section_id(document_id: str, section_id: str) -> str:
+    return (
+        "batch-section-"
+        + hashlib.sha256(
+            f"{document_id}\x1f{section_id}".encode("utf-8")
+        ).hexdigest()[:16]
+    )
+
+
+def _validated_import_results(results) -> tuple[DocumentImportWorkerResult, ...]:
+    selected = tuple(results)
+    if not selected or not all(
+        isinstance(result, DocumentImportWorkerResult) for result in selected
+    ):
+        raise ValueError("results must contain imported document results")
+    chunks = tuple(chunk for result in selected for chunk in result.chunks)
+    if not chunks or len(chunks) > 48:
+        raise ValueError("document_too_complex")
+    if len({chunk.chunk_id for chunk in chunks}) != len(chunks):
+        raise ValueError("duplicate chunk identity")
+    return selected
+
+
+def _batch_digest(selected, chunks) -> str:
+    digest_input = "\x1f".join(
+        (
+            *(result.document.document_id for result in selected),
+            *(chunk.chunk_id for chunk in chunks),
+            *(chunk.text for chunk in chunks),
+        )
+    )
+    return hashlib.sha256(digest_input.encode("utf-8")).hexdigest()
 
 
 def drafts_from_generation_run(run: GenerationRun) -> tuple[BeginnerAICardDraft, ...]:
@@ -656,6 +947,8 @@ def drafts_from_generation_run(run: GenerationRun) -> tuple[BeginnerAICardDraft,
                     span_payloads,
                     card.get("point_id"),
                 ),
+                source_candidate_id=card.get("candidate_id"),
+                knowledge_point_id=card.get("point_id"),
             )
         )
     return tuple(drafts)
@@ -717,6 +1010,7 @@ def _materialize_cards(
     *,
     selected_chunk_ids: tuple[str, ...],
     allowed_point_ids: set[str],
+    point_card_limits: Mapping[str, int],
     max_cards: int,
 ) -> dict[str, tuple[dict[str, str], ...]]:
     if not isinstance(payload, Mapping) or set(payload) != {"cards"}:
@@ -736,8 +1030,20 @@ def _materialize_cards(
         for point in plan.points
         if point.point_id in allowed_point_ids
     }
+    if (
+        set(point_card_limits) != set(by_point)
+        or any(
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or not 1 <= value <= 2
+            for value in point_card_limits.values()
+        )
+        or sum(point_card_limits.values()) != max_cards
+    ):
+        raise ValueError("generation point quota is invalid")
     chunk_text = _chunk_text_by_id(run)
     grouped = {chunk_id: [] for chunk_id in selected_chunk_ids}
+    cards_by_point = Counter()
     for index, raw in enumerate(raw_cards):
         if not isinstance(raw, Mapping) or set(raw) != {
             "point_id",
@@ -750,6 +1056,9 @@ def _materialize_cards(
         point = by_point.get(point_id)
         if point is None:
             raise ValueError("generation point is not grounded")
+        cards_by_point[point_id] += 1
+        if cards_by_point[point_id] > point_card_limits[point_id]:
+            raise ValueError("generation point quota exceeded")
         chunk_id = next(
             (
                 item
@@ -788,17 +1097,46 @@ def _materialize_cards(
     }
 
 
-def _planner_point_ids(payload: object, plan: KnowledgePlan) -> tuple[str, ...]:
+def _allocated_point_card_quotas(
+    plan: KnowledgePlan,
+    total_limit: int,
+) -> dict[str, int]:
+    if (
+        isinstance(total_limit, bool)
+        or not isinstance(total_limit, int)
+        or not 1 <= total_limit <= 30
+    ):
+        raise ValueError("generation card limit is invalid")
+    remaining = total_limit
+    quotas = {}
+    for point in plan.points:
+        quota = min(point.desired_card_count, remaining)
+        if quota:
+            quotas[point.point_id] = quota
+            remaining -= quota
+        if remaining == 0:
+            break
+    return quotas
+
+
+def _planner_point_ids(
+    payload: object,
+    plan: KnowledgePlan,
+    *,
+    allowed_point_ids: set[str],
+) -> tuple[str, ...]:
     if not isinstance(payload, Mapping) or set(payload) != {"point_ids"}:
         raise ValueError("planner output is invalid")
     point_ids = payload.get("point_ids")
     known = {point.point_id for point in plan.points}
     if (
-        not isinstance(point_ids, list)
+        not allowed_point_ids
+        or not allowed_point_ids.issubset(known)
+        or not isinstance(point_ids, list)
         or not point_ids
-        or len(point_ids) > len(known)
+        or len(point_ids) > len(allowed_point_ids)
         or len(set(point_ids)) != len(point_ids)
-        or any(point_id not in known for point_id in point_ids)
+        or any(point_id not in allowed_point_ids for point_id in point_ids)
     ):
         raise ValueError("planner output is invalid")
     return tuple(point_ids)
@@ -1011,5 +1349,6 @@ def _strip_json_fence(value: str) -> str:
 __all__ = [
     "BoundedProviderGenerationAdapter",
     "build_imported_generation_run",
+    "build_imported_knowledge_plan",
     "drafts_from_generation_run",
 ]

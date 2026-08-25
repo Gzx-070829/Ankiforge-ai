@@ -15,12 +15,35 @@ from ankiforge_ai.ui.beginner_flow_models import (
     COMPLETION_TITLE,
     REVIEW_STATE_EXPLANATIONS,
     BeginnerArtifactState,
+    BeginnerAIGenerationState,
     BeginnerFlowSession,
     BeginnerFlowStep,
 )
 
 
 class BeginnerFlowModelTests(unittest.TestCase):
+    def test_zero_card_generation_can_finish_successfully_without_an_error(self):
+        session = BeginnerFlowSession()
+        session.update_material("Grounded material")
+        session.begin_ai_candidate_generation()
+
+        complete_without_cards = getattr(
+            session,
+            "complete_ai_candidate_generation_without_cards",
+            None,
+        )
+        self.assertTrue(callable(complete_without_cards))
+        complete_without_cards()
+
+        self.assertIs(
+            session.ai_generation_state,
+            BeginnerAIGenerationState.SUCCESS,
+        )
+        self.assertIsNone(session.ai_draft_error_code)
+        self.assertEqual(session.ai_candidate_card_drafts, ())
+        self.assertEqual(session.candidate_card_previews, ())
+        self.assertIs(session.ai_draft_state, BeginnerArtifactState.CLEARED)
+
     def test_default_session_is_offline_read_only_and_non_persistent(self):
         session = BeginnerFlowSession()
 
