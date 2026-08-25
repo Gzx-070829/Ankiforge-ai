@@ -88,15 +88,19 @@ class LinearFlowSettingsModalTests(unittest.TestCase):
             self.assertEqual(PRODUCT_COPY["en"][key], en)
         self.assertEqual(set(PRODUCT_COPY["zh"]), set(PRODUCT_COPY["en"]))
 
-    def test_generation_settings_remain_progressively_disclosed(self):
+    def test_generation_settings_open_in_a_dedicated_modal(self):
         builder = self.function_source(
             self.panel_source(),
             "_build_generation_section",
         )
 
         self.assertIn("self.card_mode_combo", builder)
-        self.assertIn("self.generation_settings_container.setVisible(False)", builder)
         self.assertIn("self.generation_settings_btn", builder)
+        self.assertIn("GenerationSettingsDialog(", builder)
+        self.assertNotIn(
+            "layout.addWidget(self.generation_settings_container)",
+            builder,
+        )
 
     def test_main_screen_avoids_forbidden_copy_and_debug_is_hidden(self):
         panel_builder = self.function_source(self.panel_source(), "_build_ui")

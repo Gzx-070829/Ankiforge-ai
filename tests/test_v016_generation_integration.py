@@ -167,6 +167,25 @@ class _Label(_Fake):
 
 
 class V016GenerationIntegrationTests(unittest.TestCase):
+    def test_generation_settings_entry_opens_the_existing_modal(self):
+        class _DialogSpy:
+            def __init__(self):
+                self.open_count = 0
+
+            def open(self):
+                self.open_count += 1
+                return 1
+
+        dialog = _DialogSpy()
+        panel = SimpleNamespace(generation_settings_dialog=dialog)
+
+        result = self.panel_module.CardMakerPanel._open_generation_settings(
+            panel
+        )
+
+        self.assertEqual(result, 1)
+        self.assertEqual(dialog.open_count, 1)
+
     def test_imported_candidate_identity_survives_edit_copy_restore_and_removal(self):
         from ankiforge_ai.ui.beginner_flow_models import (
             BeginnerAICardDraft,

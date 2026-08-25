@@ -49,6 +49,7 @@ class ProductStyleTests(unittest.TestCase):
 
     def test_secondary_and_subtle_actions_do_not_compete(self):
         source = self.panel_source()
+        generation = self.function_source(source, "_build_generation_section")
 
         configure = self.function_source(source, "_configure_secondary_button")
         self.assertIn('button.setProperty("role", "secondary")', configure)
@@ -56,9 +57,10 @@ class ProductStyleTests(unittest.TestCase):
         self.assertIn("self._configure_secondary_button(self.example_btn)", source)
         self.assertIn("self._configure_secondary_button(self.duplicate_btn)", source)
         self.assertIn(
-            'self.generation_settings_btn.setProperty("role", "subtle")',
-            source,
+            "self._configure_secondary_button(self.generation_settings_btn)",
+            generation,
         )
+        self.assertIn("settings_entry_row.addStretch()", generation)
         self.assertNotIn("self.ai_advanced_btn", source)
         self.assertNotIn("AdvancedDebugLink", self.main_source())
         self.assertIn("HelpButton", self.main_source())
@@ -84,6 +86,10 @@ class ProductStyleTests(unittest.TestCase):
             "QMessageBox",
             "QDialog#HelpDialog",
             "QDialog#DocumentCapabilitiesDialog",
+            "QDialog#GenerationSettingsDialog",
+            "QFrame#GenerationSettingsSurface",
+            "QDialog#GenerationSettingsDialog QComboBox",
+            "QDialog#GenerationSettingsDialog QScrollArea",
         ):
             self.assertIn(selector, PRODUCT_DARK_STYLESHEET)
 

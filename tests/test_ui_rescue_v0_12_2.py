@@ -57,16 +57,20 @@ class UIRescueV0122Tests(unittest.TestCase):
         self.assertIn("DontWrapRows", configure_form)
         self.assertIn("AllNonFixedFieldsGrow", configure_form)
 
-    def test_generation_settings_are_a_real_section_and_default_collapsed(self):
+    def test_generation_settings_are_a_real_section_with_compact_modal(self):
         source = self.panel_source()
         builder = self.function_source(source, "_build_generation_section")
 
         self.assertIn('self._make_section("generation_settings")', builder)
         self.assertLess(
             builder.index("self.card_mode_combo"),
-            builder.index("self.generation_settings_container"),
+            builder.index("self.generation_settings_dialog"),
         )
-        self.assertIn("self.generation_settings_container.setVisible(False)", builder)
+        self.assertIn("GenerationSettingsDialog(", builder)
+        self.assertNotIn(
+            "layout.addWidget(self.generation_settings_container)",
+            builder,
+        )
         self.assertIn('self.t("more_options")', builder)
         self.assertNotIn("generation_preferences_label", builder)
 

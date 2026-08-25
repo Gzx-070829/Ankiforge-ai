@@ -201,8 +201,7 @@ QWidget#CardMakerPanel QTextEdit#MaterialDropArea:focus {
     background-color: @surface@;
 }
 
-QFrame#MaterialImportRow,
-QFrame#GenerationSettingsDisclosure {
+QFrame#MaterialImportRow {
     background-color: @surface_elevated@;
     border: none;
     border-radius: 10px;
@@ -346,6 +345,62 @@ QPushButton#LanguageToggle:pressed {
 
 QDialog#AiSettingsDialog {
     background: transparent;
+}
+
+QDialog#GenerationSettingsDialog {
+    background-color: @app_bg@;
+    color: @text_primary@;
+}
+
+QFrame#GenerationSettingsSurface {
+    background-color: @surface@;
+    border: 1px solid @border_subtle@;
+    border-radius: 12px;
+}
+
+QDialog#GenerationSettingsDialog QLabel {
+    color: @text_primary@;
+    font-size: 13px;
+}
+
+QLabel#GenerationSettingsTitle {
+    color: @text_primary@;
+    font-size: 16px;
+    font-weight: 600;
+}
+
+QDialog#GenerationSettingsDialog QLabel[role="muted"] {
+    color: @text_muted@;
+    font-size: 12px;
+}
+
+QDialog#GenerationSettingsDialog QLabel[role="fieldLabel"] {
+    color: @text_secondary@;
+    font-size: 13px;
+    font-weight: 500;
+}
+
+QDialog#GenerationSettingsDialog QComboBox {
+    background-color: @input_bg@;
+    color: @text_primary@;
+    border: 1px solid @border_subtle@;
+    border-radius: 10px;
+    padding: 6px 9px;
+    min-height: 28px;
+}
+
+QDialog#GenerationSettingsDialog QComboBox:focus {
+    border: 1px solid @accent@;
+}
+
+QDialog#GenerationSettingsDialog QScrollArea {
+    background: transparent;
+    border: none;
+}
+
+QFrame#GenerationSettingsContent {
+    background: transparent;
+    border: none;
 }
 
 QDialog#HelpDialog {

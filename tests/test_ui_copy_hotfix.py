@@ -27,12 +27,16 @@ class UICopyHotfixTests(unittest.TestCase):
         self.assertIn("self._make_form_row", dialog)
         self.assertNotIn("provider_model_row", dialog)
 
-    def test_generation_details_stay_collapsed_and_primary_action_is_full_width(self):
+    def test_generation_details_stay_in_modal_and_primary_action_is_full_width(self):
         source = self.panel_source()
         generation = self.function_source(source, "_build_generation_section")
         create_panel = self.function_source(source, "_build_create_panel")
 
-        self.assertIn("self.generation_settings_container.setVisible(False)", generation)
+        self.assertIn("GenerationSettingsDialog(", generation)
+        self.assertNotIn(
+            "layout.addWidget(self.generation_settings_container)",
+            generation,
+        )
         self.assertIn("layout.addWidget(self.generate_btn)", create_panel)
         self.assertNotIn("self.generate_btn.setFixedSize", create_panel)
 

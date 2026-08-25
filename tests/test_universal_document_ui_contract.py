@@ -117,7 +117,7 @@ class UniversalDocumentUIContractTests(unittest.TestCase):
             IntelligenceLevel.STANDARD,
         )
 
-    def test_estimate_and_plan_detail_are_present_but_detail_defaults_collapsed(self):
+    def test_estimate_and_plan_detail_are_present_in_compact_modal(self):
         generation = self.function_source(
             self.panel_source(),
             "_build_generation_section",
@@ -126,7 +126,11 @@ class UniversalDocumentUIContractTests(unittest.TestCase):
         self.assertIn("self.intelligence_estimate_label", generation)
         self.assertIn("self.plan_detail_btn", generation)
         self.assertIn("self.plan_detail_container.setVisible(False)", generation)
-        self.assertIn("self.generation_settings_container.setVisible(False)", generation)
+        self.assertIn("GenerationSettingsDialog(", generation)
+        self.assertNotIn(
+            "layout.addWidget(self.generation_settings_container)",
+            generation,
+        )
 
     def test_batch_estimate_keeps_bounded_policy_and_explicit_confirmation(self):
         worker_result = self.make_worker_result()
