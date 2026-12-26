@@ -16,16 +16,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.9", "3.13"]
+        # 3.9 is available through Ubuntu 24.04. Keep 3.13 on the current image.
+        exclude:
+          - os: ubuntu-latest
+            python-version: "3.9"
         include:
-          # The Python 3.9 builds stop at Ubuntu 24.04. Keep testing new Ubuntu on 3.13.
           - os: ubuntu-24.04
             python-version: "3.9"
-          - os: ubuntu-latest
-            python-version: "3.13"
-          - os: windows-latest
-            python-version: "3.9"
-          - os: windows-latest
-            python-version: "3.13"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
