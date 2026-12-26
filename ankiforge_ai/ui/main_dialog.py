@@ -7,18 +7,20 @@ from aqt.qt import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QStackedWidget,
     QTimer,
     Qt,
     QVBoxLayout,
+    QWidget,
 )
 
 from ..pipeline.provider_preview import ReadOnlyProviderPreview
 from ..workbench.preferences import WorkbenchPreferences
-from .ai_settings_dialog import AiSettingsDialog
-from .card_maker_panel import CardMakerPanel
-from .help_dialog import HelpDialog
+from .learning_page import LearningPage
+from .learning_theme import dark_mode, qt_style
 from .product_i18n import DEFAULT_PRODUCT_LANGUAGE, product_text
 from .product_styles import PRODUCT_DARK_STYLESHEET
+from .reading import brand
 from .style_tokens import SPACING_SM, SPACING_XL
 from .window_experience import (
     capture_window_state,
@@ -64,9 +66,10 @@ class MainDialog(QDialog):
                 "window_state_adapter must be WindowStateAdapter"
             )
         self.ui_language = self._preferences.ui_language
+        self.ui_language = self._preferences_adapter.activate_language(self.ui_language)
         self.setObjectName("AnkiForgeMainDialog")
         configure_workbench_window(self, Qt)
-        self.setStyleSheet(PRODUCT_DARK_STYLESHEET)
+        self.setStyleSheet(qt_style(dark_mode()))
         if provider_preview is not None and not isinstance(
             provider_preview,
             ReadOnlyProviderPreview,
@@ -77,30 +80,38 @@ class MainDialog(QDialog):
         self._provider_preview = provider_preview
         self._session_torn_down = False
         self.setWindowTitle(self.t("title"))
-        self.resize(1200, 840)
-        self.setMinimumWidth(1020)
+        self.resize(1112, 752)
+        self.setMinimumSize(360, 440)
         self._build_ui()
         self._restore_window_state()
         focus_when_ready(
             QTimer,
-            self.card_maker_panel.material_input,
+            self.learning.goal,
         )
 
     def t(self, key, **values):
         return product_text(self.ui_language, key, **values)
 
     def _build_ui(self):
+        from PyQt6.QtWidgets import QLayout
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(SPACING_XL, 18, SPACING_XL, 14)
-        layout.setSpacing(SPACING_SM)
+        layout.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
 
-        header_row = QHBoxLayout()
+        self.classic_header = QWidget()
+        header_row = QHBoxLayout(self.classic_header)
         header_row.setContentsMargins(0, 0, 0, 0)
-        self.title_label = QLabel(self.t("title"))
+        self.brand = brand()
+        self.title_label = QLabel("AnkiForge")
         self.title_label.setObjectName("ProductTitle")
-        self.ai_status_label = QLabel(self.t("ai_not_configured"))
+        self.title_label.setProperty("af", "brand")
+        self.title_label.setToolTip(self.t("subtitle"))
+        self.agent_status_label = QLabel()
+        self.agent_status_label.setObjectName("AiStatusChip")
+        self.ai_status_label = QLabel()
         self.ai_status_label.setObjectName("AiStatusChip")
-        self.ai_settings_btn = QPushButton(self.t("ai_settings"))
+        self.ai_settings_btn = QPushButton(self.t("workbench_settings"))
         self.ai_settings_btn.setObjectName("AiSettingsButton")
         self.ai_settings_btn.clicked.connect(self._open_ai_settings)
         self.help_btn = QPushButton(self.t("help"))
@@ -112,9 +123,22 @@ class MainDialog(QDialog):
         self.language_toggle_btn.setFlat(True)
         self.language_toggle_btn.clicked.connect(self.toggle_language)
 
+        header_row.setSpacing(10)
+        header_row.addWidget(self.brand)
         header_row.addWidget(self.title_label)
         header_row.addStretch()
-        header_row.addWidget(self.ai_status_label)
+        from .agent_controller import active, open_tasks
+        self.preferences_btn = QPushButton("学习偏好" if self.ui_language == "zh" else "Preferences")
+        self.preferences_btn.clicked.connect(lambda: self.learning.preferences())
+        self.return_btn = QPushButton("返回学习任务" if self.ui_language == "zh" else "Learning tasks")
+        self.return_btn.clicked.connect(lambda: self.show_learning())
+        header_row.addWidget(self.return_btn)
+        header_row.addWidget(self.preferences_btn)
+        self.tasks_btn = QPushButton("连接与设置" if self.ui_language == "zh" else "Connection")
+        self.tasks_btn.clicked.connect(open_tasks)
+        for action in (self.tasks_btn, self.preferences_btn, self.language_toggle_btn):
+            action.setProperty("af", "quiet")
+        header_row.addWidget(self.tasks_btn)
         header_row.addWidget(self.ai_settings_btn)
         header_row.addWidget(self.help_btn)
         header_row.addWidget(self.language_toggle_btn)
@@ -122,37 +146,120 @@ class MainDialog(QDialog):
             self.language_toggle_btn,
             Qt.AlignmentFlag.AlignVCenter,
         )
-        layout.addLayout(header_row)
+        layout.addWidget(self.classic_header)
 
-        self.subtitle_label = QLabel(self.t("subtitle"))
+        self.pages = QStackedWidget()
+        layout.addWidget(self.pages, 1)
+        self.learning = LearningPage(self, active(), self.ui_language)
+        self.pages.addWidget(self.learning)
+        self.classic = QWidget()
+        self.pages.addWidget(self.classic)
+        classic_body = QVBoxLayout(self.classic)
+        classic_body.setContentsMargins(0, 0, 0, 0)
+        status_row = QHBoxLayout()
+        status_row.addWidget(self.agent_status_label)
+        status_row.addWidget(self.ai_status_label)
+        self.subtitle_label = QLabel()
+        self.subtitle_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.subtitle_label.setWordWrap(True)
         self.subtitle_label.setObjectName("ProductSubtitle")
-        self.subtitle_label.setContentsMargins(2, 0, 0, 8)
-        layout.addWidget(self.subtitle_label)
+        status_row.addWidget(self.subtitle_label, 1)
+        classic_body.addLayout(status_row)
 
-        collection = getattr(mw, "col", None)
-        self.card_maker_panel = CardMakerPanel(
-            parent=self,
-            collection=collection,
-            language=self.ui_language,
-            preferences=self._preferences,
-            preferences_changed=self._save_preferences,
-        )
-        panel_row = QHBoxLayout()
-        panel_row.addStretch()
-        panel_row.addWidget(self.card_maker_panel, 1)
-        panel_row.addStretch()
-        layout.addLayout(panel_row, 1)
-        self._refresh_ai_status()
+        self._classic_panel = None
+        self._set_mode(False)
+        self.refresh_agent_status()
 
-    def toggle_language(self):
-        self.ui_language = "en" if self.ui_language == "zh" else "zh"
+    @property
+    def card_maker_panel(self):
+        """Build the classic authoring tools once, on first use in this profile."""
+        if self._classic_panel is None:
+            from .card_maker_panel import CardMakerPanel
+
+            panel = CardMakerPanel(
+                parent=self.classic,
+                collection=getattr(mw, "col", None),
+                language=self.ui_language,
+                preferences=self._preferences,
+                preferences_changed=self._save_preferences,
+            )
+            row = QHBoxLayout()
+            row.addStretch()
+            row.addWidget(panel, 1)
+            row.addStretch()
+            self.classic.layout().addLayout(row, 1)
+            self._classic_panel = panel
+            self._refresh_ai_status()
+        return self._classic_panel
+
+    def _set_mode(self, classic):
+        self.classic_header.setVisible(classic)
+        self.layout().setContentsMargins(*((24, 18, 24, 16) if classic else (0, 0, 0, 0)))
+        self.pages.setCurrentWidget(self.classic if classic else self.learning)
+        style = PRODUCT_DARK_STYLESHEET if classic else qt_style(dark_mode())
+        if self.styleSheet() != style:
+            self.setStyleSheet(style)
+        for w in (self.ai_settings_btn, self.help_btn, self.return_btn):
+            w.setVisible(classic)
+        self.preferences_btn.setVisible(not classic)
+        for w in (self.tasks_btn, self.preferences_btn, self.return_btn, self.language_toggle_btn):
+            w.setAutoDefault(False)
+        self.brand.setVisible(not classic)
+        self.title_label.setVisible(self.width() >= (875 if classic else 585))
+
+    def show_classic(self):
+        panel = self.card_maker_panel
+        self._set_mode(True)
+        panel.material_input.setFocus()
+
+    def show_learning(self, project=None):
+        self._set_mode(False)
+        if project:
+            self.learning.open_project(project)
+        else:
+            self.learning.refresh()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "subtitle_label"):
+            self.title_label.setVisible(self.width() >= (875 if self.pages.currentWidget() is self.classic else 585))
+
+    @property
+    def language_choice(self):
+        return self._preferences.ui_language
+
+    def toggle_language(self, choice=None):
+        # QPushButton.clicked supplies a bool. Menu actions supply a stable code.
+        if choice not in ("zh", "en", "system"):
+            choice = "en" if self.ui_language == "zh" else "zh"
+        self.ui_language = self._preferences_adapter.activate_language(choice)
+        try:
+            latest = self._preferences_adapter.load(strict=True)
+        except (OSError, ValueError, TypeError, RecursionError):
+            # A language change must not replace unreadable output settings with defaults.
+            self._preferences = self._preferences.with_updates(ui_language=choice)
+            saved = False
+        else:
+            self._preferences = latest.with_updates(ui_language=choice)
+            saved = self._save_preferences(self._preferences)
         self.setWindowTitle(self.t("title"))
-        self.title_label.setText(self.t("title"))
-        self.subtitle_label.setText(self.t("subtitle"))
+        self.title_label.setToolTip(self.t("subtitle"))
         self.language_toggle_btn.setText(self.t("language_toggle"))
-        self.ai_settings_btn.setText(self.t("ai_settings"))
+        self.ai_settings_btn.setText(self.t("workbench_settings"))
+        self.tasks_btn.setText("连接与设置" if self.ui_language == "zh" else "Connection")
+        self.preferences_btn.setText("学习偏好" if self.ui_language == "zh" else "Preferences")
+        self.return_btn.setText("返回学习任务" if self.ui_language == "zh" else "Learning tasks")
+        self.learning.set_language(self.ui_language)
         self.help_btn.setText(self.t("help"))
-        self.card_maker_panel.set_language(self.ui_language)
+        if self._classic_panel is not None:
+            self.card_maker_panel.set_language(self.ui_language, choice=choice)
+        if saved is False:
+            from aqt.utils import showWarning
+            showWarning("本次语言已切换，但无法保存。重启后可能恢复原语言。"
+                        if self.ui_language == "zh" else
+                        "The language changed for now but could not be saved. It may reset on restart.",
+                        parent=self)
+        self.refresh_agent_status()
         self._refresh_ai_status()
 
     def _save_preferences(self, preferences):
@@ -161,10 +268,13 @@ class MainDialog(QDialog):
         try:
             self._preferences_adapter.save(preferences)
         except (OSError, ValueError):
-            return
+            return False
         self._preferences = preferences
+        return True
 
     def _open_ai_settings(self):
+        from .ai_settings_dialog import AiSettingsDialog
+
         dialog = AiSettingsDialog(
             parent=self,
             language=self.ui_language,
@@ -198,28 +308,48 @@ class MainDialog(QDialog):
         self._refresh_ai_status()
 
     def _open_help(self):
+        from .help_dialog import HelpDialog
+
         dialog = HelpDialog(parent=self, language=self.ui_language)
         dialog.exec()
         if dialog.use_example_requested:
+            self.show_classic()
             self.card_maker_panel._use_example_material()
 
+    def _set_status(self, label, text, enabled, hint):
+        label.setText(text)
+        label.setToolTip(hint)
+        label.setProperty("configured", enabled)
+        label.style().unpolish(label)
+        label.style().polish(label)
+
+    def refresh_agent_status(self):
+        from .agent_controller import agent_connection_enabled
+        enabled = agent_connection_enabled()
+        if hasattr(self, "learning"):
+            self.learning.connection_status()
+            self.learning.updated()
+        self._set_status(self.agent_status_label, self.t("agent_on" if enabled else "agent_off"),
+                         enabled, self.t("agent_hint"))
+
     def _refresh_ai_status(self):
+        if self._classic_panel is None:
+            return
         settings = self.card_maker_panel.ai_runtime_settings()
-        if settings is None:
-            text = self.t("ai_not_configured")
-            self.ai_status_label.setProperty("configured", False)
-        else:
-            text = self.t("ai_configured", provider=settings.provider_name)
-            self.ai_status_label.setProperty("configured", True)
-        self.ai_status_label.setText(text)
-        self.ai_status_label.style().unpolish(self.ai_status_label)
-        self.ai_status_label.style().polish(self.ai_status_label)
+        self.subtitle_label.setText(
+            self.t("provider_send", provider=settings.provider_name) if settings else self.t("no_key")
+        )
+        self._set_status(self.ai_status_label, self.t("provider_ready" if settings else "provider_off"),
+                         settings is not None, self.t("help_provider"))
 
     def _teardown_session(self):
         if self._session_torn_down:
             return
         self._session_torn_down = True
-        self.card_maker_panel.discard_session()
+        self.learning.stop()
+        self._save_window_state()
+        if self._classic_panel is not None:
+            self._classic_panel.discard_session()
 
     def _restore_window_state(self):
         try:
@@ -239,12 +369,39 @@ class MainDialog(QDialog):
         except (OSError, TypeError, ValueError, RuntimeError):
             return
 
-    def reject(self):
-        self._save_window_state()
+    def _can_close(self):
+        if self._session_torn_down:
+            return True
+        if not self.learning.flush():
+            self._set_mode(False)
+            return False
+        if self._classic_panel is None:
+            return True
+        from .card_maker_panel import ask_discard
+        reason = self._classic_panel.unsaved_reason()
+        if not reason:
+            return True
+        ask_discard(self, self.ui_language, reason, self._discard_and_close)
+        return False
+
+    def close_for_profile(self):
+        """Anki's collection shutdown must never wait for a workbench prompt."""
+        if getattr(self, "_discard_prompt", None):
+            self._discard_prompt.reject()
+        self._discard_and_close()
+
+    def _discard_and_close(self):
         self._teardown_session()
         super().reject()
 
+    def reject(self):
+        if self._can_close():
+            self._teardown_session()
+            super().reject()
+
     def closeEvent(self, event):
-        self._save_window_state()
+        if not self._can_close():
+            event.ignore()
+            return
         self._teardown_session()
         super().closeEvent(event)

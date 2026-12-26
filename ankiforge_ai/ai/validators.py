@@ -3,8 +3,8 @@
 import json
 from typing import List
 
-from .providers.mock_provider import format_source_display
 from .schemas import GeneratedCard
+from .source_labels import format_source_display
 
 MAX_TAG_LENGTH = 32
 

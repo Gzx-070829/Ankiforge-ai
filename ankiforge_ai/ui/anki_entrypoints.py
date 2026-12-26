@@ -26,11 +26,16 @@ def _launcher_markup() -> str:
 def append_deck_browser_launcher(deck_browser: Any, content: Any) -> None:
     """Append one native-looking launcher without replacing Anki content."""
 
-    del deck_browser
     current = getattr(content, "stats", None)
     if not isinstance(current, str) or HOME_MARKER in current:
         return
-    content.stats = current + _launcher_markup()
+    try:
+        from .native import deck_header
+        header = deck_header(deck_browser, content, HOME_MARKER, HOME_COMMAND)
+    except Exception:
+        # Incompatible host or settings must never take down Anki's deck page.
+        header = ""
+    content.stats = current + (header or _launcher_markup())
 
 
 def handle_webview_message(

@@ -24,14 +24,6 @@ from .transitions import (
 )
 from .legacy_bridge import project_legacy_session
 from .store import WorkbenchSessionStore
-from .generation_lifecycle import (
-    GenerationLifecycleResult,
-    IntelligentGenerationProgress,
-    apply_coverage_supplement,
-    execute_failed_retry_lifecycle,
-    execute_generation_lifecycle,
-    failed_generation_retry_is_available,
-)
 from .review_use_cases import (
     MAX_REVIEW_CARD_TEXT_CHARS,
     ReviewSessionPort,
@@ -76,3 +68,23 @@ __all__ = [
     "update_material",
     "write_is_ready",
 ]
+
+
+# Opening the course workspace needs preferences, not the document analyzer.
+# Preserve the existing package-level API for users of the classic workflow.
+_GENERATION_EXPORTS = frozenset({
+    "GenerationLifecycleResult", "IntelligentGenerationProgress",
+    "apply_coverage_supplement", "execute_failed_retry_lifecycle",
+    "execute_generation_lifecycle", "failed_generation_retry_is_available",
+})
+
+
+def __getattr__(name):
+    if name in _GENERATION_EXPORTS:
+        from . import generation_lifecycle
+        return getattr(generation_lifecycle, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__():
+    return sorted(set(globals()) | _GENERATION_EXPORTS)

@@ -35,6 +35,15 @@ _UNNECESSARY_INTRO = re.compile(
     re.IGNORECASE,
 )
 _VALID_CLOZE = re.compile(r"\{\{c[1-9]\d*::[^{}\n]+?(?:::[^{}\n]+?)?\}\}")
+_CLOZE_MARKER = re.compile(r"\{\{c\d+::", re.IGNORECASE)
+_TEMPLATE_VARIABLE = re.compile(r"\{\{\s*([A-Za-z_]\w*)\s*\}\}")
+_NUMBER = re.compile(
+    r"(?<![A-Za-z0-9_.+\-])(?<!\d,)[+-]?\d+(?:,\d{3})*(?:\.\d+)?"
+    r"(?:[Ee][+-]?\d+)?%?(?![A-Za-z0-9_%])"
+)
+_NAMED_CLAIM = re.compile(
+    r"(?P<subject>[\w'-]+(?: [\w'-]+){1,11} (?:is|was)) (?P<name>[A-Z][A-Za-z'-]+)\.?"
+)
 _QUESTION_START = re.compile(
     r"^(?:what|why|how|when|where|which|who|name|state|compare|under what)\b",
     re.IGNORECASE,
@@ -123,6 +132,12 @@ _RULES = (
     _definition("unsupported_cloze", "当前笔记类型不支持 Cloze", "The current note type does not support Cloze", "改用 Basic 卡，或选择兼容的 Cloze 笔记类型。", "Use a Basic card or a compatible Cloze note type.", severity="blocking", score_delta=-0.55),
     _definition("cloze_syntax_invalid", "Cloze 语法无效", "Cloze syntax is invalid", "只使用一个完整且不嵌套的 Cloze。", "Use one complete, non-nested Cloze deletion.", severity="blocking", score_delta=-0.55),
     _definition("source_not_grounded_simple", "答案可能缺少材料依据", "Answer may not be grounded in the source", "核对答案是否来自当前材料。", "Check that the answer is supported by the source.", score_delta=-0.08),
+    _definition(
+        "source_value_mismatch",
+        "原文相同句式中的名称与答案不同", "The same statement uses a different name in the source",
+        "请对照原句，核实是否为别名、不同条件或误写。", "Check for aliases, changed conditions or an incorrect name.",
+        score_delta=-0.08,
+    ),
     _definition("too_many_cards_from_short_source", "短材料可能生成了过多卡片", "A short source may have produced too many cards", "减少卡片数量并保留核心知识点。", "Generate fewer cards and keep the core points.", score_delta=-0.08),
     _definition("answer_contains_prompt_artifact", "答案可能包含提示词残留", "Answer may contain prompt artifacts", "删除 JSON、提示词或模板说明。", "Remove JSON, prompt, or template instructions."),
     _definition("front_contains_answer_leak", "问题中可能泄露答案", "The front may reveal the answer", "移除正面中的答案线索。", "Remove the answer from the front."),
@@ -407,7 +422,7 @@ def evaluate_card_quality(
     ):
         issues.append(_issue("front_not_question_like"))
 
-    cloze_present = "{{c" in combined.casefold()
+    cloze_present = _CLOZE_MARKER.search(combined)
     if (cloze_present or resolved.card_mode == "cloze_candidate") and not cloze_supported:
         issues.append(_issue("unsupported_cloze"))
     if cloze_supported and resolved.card_mode == "cloze_candidate" and not _valid_cloze_text(front_text):
@@ -415,6 +430,8 @@ def evaluate_card_quality(
 
     if source and front_text and back_text and not _is_simply_grounded(back_text, source):
         issues.append(_issue("source_not_grounded_simple"))
+    elif source and _named_value_differs(back_text, source):
+        issues.append(_issue("source_value_mismatch"))
     if _PROMPT_ARTIFACT.search(back_text):
         issues.append(_issue("answer_contains_prompt_artifact"))
     if _front_leaks_answer(front_text, back_text):
@@ -657,7 +674,34 @@ def _valid_cloze_text(front: str) -> bool:
     return "{{c" not in remainder.casefold() and "}}" not in remainder
 
 
+def _named_value_differs(answer: str, source: str) -> bool:
+    """Flag a narrow textual contrast, without trying to determine truth."""
+    claim = _NAMED_CLAIM.fullmatch(" ".join(answer.split()))
+    if not claim:
+        return False
+    names = set()
+    for sentence in re.split(r"[.?!\n]", source):
+        other = _NAMED_CLAIM.fullmatch(" ".join(sentence.split()))
+        if other and other["subject"].casefold() == claim["subject"].casefold():
+            names.add(other["name"].casefold())
+    return bool(names) and claim["name"].casefold() not in names
+
+
+def literal_answer_match(answer: str, source: str) -> Optional[bool]:
+    """Shared evidence for answers that word overlap cannot represent."""
+    value = answer.strip().replace("−", "-")
+    if _NUMBER.fullmatch(value):
+        return any(m[0] == value for m in _NUMBER.finditer(source.replace("−", "-")))
+    variable = _TEMPLATE_VARIABLE.fullmatch(value)
+    if variable and variable[1] in _TEMPLATE_VARIABLE.findall(source):
+        return True
+    return None
+
+
 def _is_simply_grounded(card_text: str, source: str) -> bool:
+    literal = literal_answer_match(card_text, source)
+    if literal is not None:
+        return literal
     card_words = set(re.findall(r"[a-z0-9_]{3,}", card_text.casefold()))
     source_words = set(re.findall(r"[a-z0-9_]{3,}", source.casefold()))
     if card_words & source_words:
@@ -673,6 +717,9 @@ def _cjk_bigrams(text: str) -> set[str]:
 
 
 def _front_leaks_answer(front: str, back: str) -> bool:
+    variable = _TEMPLATE_VARIABLE.fullmatch(back)
+    if variable:
+        return variable[1] in _TEMPLATE_VARIABLE.findall(front)
     front_core = "".join(re.findall(r"[a-z0-9\u3400-\u9fff]", front.casefold()))
     back_core = "".join(re.findall(r"[a-z0-9\u3400-\u9fff]", back.casefold()))
     return len(back_core) >= 4 and back_core in front_core

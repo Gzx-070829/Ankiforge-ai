@@ -82,6 +82,11 @@ def read_text_bounded(
         payload = source.read_bytes()
     except OSError:
         raise import_error("file_unavailable", "reselect_file") from None
+    return decode_text(payload, limits)
+
+
+def decode_text(payload: bytes, limits: DocumentLimits = DEFAULT_DOCUMENT_LIMITS) -> tuple[str, str]:
+    """Use the same BOM and newline handling for files and immutable snapshots."""
     if payload.startswith(b"\xff\xfe\x00\x00"):
         encoding = "utf-32-le"
     elif payload.startswith(b"\x00\x00\xfe\xff"):

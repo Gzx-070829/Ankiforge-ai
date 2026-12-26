@@ -204,7 +204,12 @@ def _event_has_modifiers(event) -> bool:
         "NoModifier",
         0,
     )
-    return modifiers() != no_modifier
+    flags = modifiers()
+    if flags == no_modifier:
+        return False
+    # Qt on macOS also reports KeypadModifier for the arrow keys.
+    keypad = getattr(getattr(Qt, "KeyboardModifier", Qt), "KeypadModifier", None)
+    return not (keypad is not None and flags == keypad and _event_key_name(event) in ("Up", "Down"))
 
 
 __all__ = ["ReviewShortcutController", "ReviewShortcutPolicy"]

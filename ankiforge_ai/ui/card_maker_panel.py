@@ -1,5 +1,6 @@
 """Single-screen product panel for turning study material into Anki cards."""
 
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 import weakref
@@ -15,7 +16,8 @@ from aqt.qt import (
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
-    QLabel,
+    QLabel as _QtLabel,
+    QLineEdit,
     QMenu,
     QMessageBox,
     QPushButton,
@@ -62,13 +64,7 @@ from ..pipeline.provider_endpoint_safety import (
     endpoint_confirmation_key,
 )
 from ..pipeline.user_errors import get_user_error
-from ..pipeline.write_traceability import (
-    SourceType,
-    build_write_result_summary,
-    build_write_summary,
-    create_last_write_batch_record,
-    safe_source_label,
-)
+from ..pipeline.write_traceability import SourceType
 from ..workbench import (
     ReviewUseCases,
     WorkbenchPreferences,
@@ -83,7 +79,6 @@ from .beginner_flow_models import (
     BeginnerAIGenerationState,
     BeginnerFlowSession,
     BeginnerReviewDecision,
-    BeginnerWriteState,
 )
 from .file_drop_text_edit import FileDropTextEdit
 from .document_capabilities_dialog import (
@@ -124,10 +119,6 @@ from .intelligent_generation_task_controller import (
     IntelligentGenerationTaskController,
     failed_generation_retry_is_available,
 )
-from .read_only_anki_targets import (
-    BeginnerAnkiReadState,
-    build_beginner_field_mapping_preview,
-)
 from .knowledge_gap_dialog import (
     KnowledgeGapDialog,
     KnowledgeGapResultHolder,
@@ -135,10 +126,6 @@ from .knowledge_gap_dialog import (
 from .learning_intent_presenter import present_learning_plan
 from .learning_intent_selector import LearningIntentSelector
 from .read_only_deck_style import ReadOnlyDeckStyleSampler
-from .read_only_duplicate_check import (
-    BeginnerDuplicatePreviewState,
-    BeginnerDuplicateStatus,
-)
 from .product_i18n import DEFAULT_PRODUCT_LANGUAGE, product_text
 from .review_session_adapter import LegacyReviewSessionAdapter
 from .review_shortcuts import ReviewShortcutController
@@ -149,7 +136,10 @@ from .universal_document_generation_adapter import (
     build_imported_knowledge_plan,
     drafts_from_generation_run,
 )
-from .workbench_factory import create_workbench_write_coordinator
+from ..agent.workbench import LearningRequest, local_task_id, method_for
+from ..agent.preferences import FREE_TEXT, task_options
+from .workbench_drafts import WorkbenchDrafts, candidate_key, input_key
+from .workbench_factory import compact_source, local_batch, local_decks, local_references, local_source
 from .style_tokens import (
     BUTTON_HEIGHT,
     FORM_LABEL_WIDTH,
@@ -162,6 +152,39 @@ from .style_tokens import (
     SPACING_XL as COLUMN_GAP,
     SPACING_XS,
 )
+
+
+def QLabel(text=""):
+    label = _QtLabel()
+    label.setTextFormat(Qt.TextFormat.PlainText)
+    label.setText(text)
+    return label
+
+
+def ask_discard(parent, language, reason, discard):
+    """Return to Qt while the user chooses, including during profile changes."""
+    if getattr(parent, "_discard_prompt", None):
+        parent._discard_prompt.raise_()
+        return
+    box = QMessageBox(parent)
+    parent._discard_prompt = box
+    box.setWindowTitle(product_text(language, "title"))
+    box.setText(product_text(language, reason))
+    buttons = QMessageBox.StandardButton
+    box.setStandardButtons(buttons.Cancel | buttons.Discard)
+    box.button(buttons.Cancel).setText(product_text(language, "keep_editing"))
+    box.button(buttons.Discard).setText(product_text(language, "discard_edits"))
+    box.setDefaultButton(buttons.Cancel)
+    box.setEscapeButton(buttons.Cancel)
+
+    def finished(result):
+        parent._discard_prompt = None
+        box.deleteLater()
+        if result == buttons.Discard:
+            discard()
+
+    box.finished.connect(finished)
+    box.open()
 
 
 class CardMakerPanel(QWidget):
@@ -187,10 +210,10 @@ class CardMakerPanel(QWidget):
         self._preferences = preferences
         self._preferences_changed = preferences_changed
         self._applying_preferences = True
-        self.language = preferences.ui_language
+        from .ui_locale import resolve_language
+        self.language = resolve_language(preferences.ui_language)
         self._generation_message = None
         self._target_message = None
-        self._write_message = None
         self._source_import_message = None
         self._source_import_warning_keys = ()
         self._applying_source_import = False
@@ -220,17 +243,7 @@ class CardMakerPanel(QWidget):
         self.review_use_cases = ReviewUseCases(
             LegacyReviewSessionAdapter(self.session)
         )
-        self.write_coordinator = create_workbench_write_coordinator(collection)
-        self.anki_target_snapshot = None
-        self.anki_field_snapshot = None
-        self.anki_mapping = None
-        self.duplicate_results = None
-        self.write_summary = None
-        self.final_confirmation_preview = None
-        self.write_result_summary = None
-        self.write_preparation = None
-        self.write_command = None
-        self.write_result = None
+        self.deck_options = ()
         self.card_button_groups = {}
         self._ai_runtime_settings = None
         self._endpoint_confirmations = EndpointConfirmationSession()
@@ -240,6 +253,9 @@ class CardMakerPanel(QWidget):
         )
         self._document_import_controller = DocumentImportTaskController(mw.taskman)
         self._disposed = False
+        self._learning_request = None
+        self._card_images = {}
+        self._manual_fields = {}
 
         self.setObjectName("CardMakerPanel")
         self.setMaximumWidth(1280)
@@ -272,6 +288,7 @@ class CardMakerPanel(QWidget):
         self._read_anki_targets()
         self._render_cards()
         self._refresh_product_state()
+        self._drafts = WorkbenchDrafts(self._input_key(""))
 
     def t(self, key, **values):
         return product_text(self.language, key, **values)
@@ -313,13 +330,17 @@ class CardMakerPanel(QWidget):
         self._set_generation_message()
         self._after_upstream_change(render_material_count=False)
 
-    def set_language(self, language):
+    def set_language(self, language, *, choice=None):
+        # MainDialog already persisted the choice, including "system".
+        if choice is not None:
+            self._preferences = self._preferences.with_updates(ui_language=choice)
         if language == self.language:
             return
         product_text(language, "title")
         self.language = language
         self._retranslate_ui()
-        self._notify_preferences_changed()
+        if choice is None:
+            self._notify_preferences_changed()
 
     def preference_snapshot(self):
         return self._preferences
@@ -343,7 +364,7 @@ class CardMakerPanel(QWidget):
     def _current_preferences(self):
         runtime = self._ai_runtime_settings
         return self._preferences.with_updates(
-            ui_language=self.language,
+            ui_language=self._preferences.ui_language if self._preferences.ui_language == "system" else self.language,
             provider_name=(
                 runtime.provider_name
                 if runtime is not None
@@ -377,6 +398,7 @@ class CardMakerPanel(QWidget):
             self._preferences_changed(preferences)
 
     def _retranslate_ui(self):
+        self.lifetime_label.setText(self.t("workbench_lifetime"))
         self.material_title_label.setText(self.t("material_section"))
         self.material_help_label.setText(self.t("material_help"))
         self.material_input.setPlaceholderText(self.t("material_placeholder"))
@@ -404,43 +426,27 @@ class CardMakerPanel(QWidget):
         self.learning_intent_selector.set_language(self.language)
         self.intelligence_level_label.setText(self.t("intelligence_level"))
         self._retranslate_generation_settings()
+        self._local_labels()
         self._update_intelligence_estimate()
 
         self.cards_title_label.setText(self.t("cards_section"))
         self.review_panel_title.setText(self.t("cards_section"))
         self.empty_cards_title.setText(self.t("no_cards"))
         self.empty_cards_help.setText(self.t("no_cards_help"))
-        self.review_required_label.setText(self.t("review_required"))
+        self.review_required_label.setText(self._review_hint())
         self.review_shortcuts_label.setText(self.t("review_shortcuts_hint"))
         self.discard_blocking_btn.setText(self.t("discard_blocking"))
         self.keep_clean_btn.setText(self.t("keep_clean"))
 
-        self.write_title_label.setText(self.t("write_section"))
+        self.write_title_label.setText("审核草稿" if self.language == "zh" else "Review draft")
         self.deck_label.setText(self.t("deck"))
-        self.note_type_label.setText(self.t("note_type"))
-        self.front_mapping_label.setText(self.t("front_mapping"))
-        self.back_mapping_label.setText(self.t("back_mapping"))
-        self.source_mapping_label.setText(self.t("source_mapping"))
-        self.duplicate_btn.setText(self.t("check_duplicates"))
-        self._retranslate_combo_placeholders()
         if self._last_intelligence_run is not None:
             self._build_review_context_by_candidate_id(
                 self._last_intelligence_run
             )
         self._render_cards()
-        self._render_write_summary()
         self._render_status_messages()
         self._refresh_product_state()
-
-    def _retranslate_combo_placeholders(self):
-        for combo in (self.deck_combo, self.note_type_combo):
-            if combo.count():
-                combo.setItemText(0, self.t("select"))
-        for combo in (self.front_field_combo, self.back_field_combo):
-            if combo.count():
-                combo.setItemText(0, self.t("select"))
-        if self.source_field_combo.count():
-            self.source_field_combo.setItemText(0, self.t("no_source"))
 
     def _retranslate_generation_settings(self):
         for index in range(self.card_mode_combo.count()):
@@ -498,7 +504,6 @@ class CardMakerPanel(QWidget):
         self.output_language_label.setText(self.t("output_language"))
         self.deck_style_btn.setText(self.t("deck_style_action"))
         self.knowledge_gap_btn.setText(self.t("knowledge_gap_action"))
-        self.generation_settings_btn.setText(self.t("more_options"))
         self.generation_settings_dialog.set_language(self.language)
         self._render_deck_style_summary()
         self._toggle_plan_details(self.plan_detail_btn.isChecked())
@@ -558,23 +563,6 @@ class CardMakerPanel(QWidget):
         self.target_status_label.setText(self.t(key, **values))
         self.target_status_label.setVisible(True)
 
-    def _set_write_message(self, key=None, **values):
-        self._write_message = (key, values) if key else None
-        if self._write_message is None:
-            self.write_status_label.clear()
-            self.write_status_label.setVisible(False)
-            return
-        key, values = self._write_message
-        role = {
-            "write_failed": "error",
-            "write_partial": "warning",
-            "duplicate_state_changed": "warning",
-            "write_success": "success",
-        }.get(key, "status")
-        self._set_status_role(self.write_status_label, role)
-        self.write_status_label.setText(self.t(key, **values))
-        self.write_status_label.setVisible(True)
-
     def _render_status_messages(self):
         self._render_generation_message()
         if self._target_message is None:
@@ -586,64 +574,92 @@ class CardMakerPanel(QWidget):
             self._set_status_role(self.target_status_label, role)
             self.target_status_label.setText(self.t(key, **values))
             self.target_status_label.setVisible(True)
-        if self._write_message is None:
-            self.write_status_label.clear()
-            self.write_status_label.setVisible(False)
-        else:
-            key, values = self._write_message
-            role = {
-                "write_failed": "error",
-                "write_partial": "warning",
-                "duplicate_state_changed": "warning",
-                "write_success": "success",
-            }.get(key, "status")
-            self._set_status_role(self.write_status_label, role)
-            self.write_status_label.setText(self.t(key, **values))
-            self.write_status_label.setVisible(True)
-        self._refresh_duplicate_copy()
-
-    def _refresh_duplicate_copy(self):
-        if (
-            self.duplicate_results is None
-            or self.duplicate_results.state
-            is not BeginnerDuplicatePreviewState.SUCCESS
-        ):
-            key = "duplicates_unchecked"
-        elif any(
-            item.status is BeginnerDuplicateStatus.POSSIBLE_DUPLICATE
-            for item in self.duplicate_results.results
-        ):
-            key = "duplicates_skipped"
-        else:
-            key = "duplicates_clear"
-        role = {
-            "duplicates_clear": "success",
-            "duplicates_skipped": "warning",
-        }.get(key, "muted")
-        self._set_status_role(self.duplicate_status_label, role)
-        self.duplicate_status_label.setText(self.t(key))
 
     def _build_ui(self):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
 
-        columns = QHBoxLayout()
+        self.workflow_scroll = QScrollArea()
+        self.workflow_scroll.setWidgetResizable(True)
+        content = QWidget()
+        columns = QHBoxLayout(content)
+        columns.setContentsMargins(0, 0, 0, 0)
+        self._columns = columns
         columns.setSpacing(COLUMN_GAP)
         left = QWidget()
-        left.setMinimumWidth(440)
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.addWidget(self._build_create_panel(), 1)
 
         right = QWidget()
-        right.setMinimumWidth(460)
+        self._target_panel = right
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.addWidget(self._build_review_panel(), 1)
 
         columns.addWidget(left, 45)
         columns.addWidget(right, 55)
-        root.addLayout(columns)
+        self.workflow_scroll.setWidget(content)
+        root.addWidget(self.workflow_scroll, 1)
+
+        self.section_jump = QPushButton()
+        self._configure_secondary_button(self.section_jump)
+        self.section_jump.setAutoDefault(False)
+        self.section_jump.setVisible(False)
+        self.section_jump.clicked.connect(self._jump_section)
+        bar = self.workflow_scroll.verticalScrollBar()
+        bar.valueChanged.connect(self._section_label)
+        bar.rangeChanged.connect(self._section_label)
+
+        # Keep the three actions reachable when document queues or instructions
+        # make the two panels taller than the screen.
+        root.addWidget(self.section_jump)
+        self.lifetime_label = QLabel(self.t("workbench_lifetime"))
+        self.lifetime_label.setProperty("role", "secondary")
+        self.lifetime_label.setWordWrap(True)
+        root.addWidget(self.lifetime_label)
+        actions = QHBoxLayout()
+        actions.setSpacing(SPACING_SM)
+        actions.addWidget(self.generate_btn, 1)
+        actions.addWidget(self.manual_btn, 1)
+        actions.addWidget(self.write_btn, 1)
+        root.addLayout(actions)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        from aqt.qt import QBoxLayout
+        if hasattr(self, "_columns"):
+            direction = QBoxLayout.Direction
+            self._columns.setDirection(
+                direction.TopToBottom if self.width() < 980 else direction.LeftToRight
+            )
+            if hasattr(self, "section_jump"):
+                self.section_jump.setVisible(self.width() < 980)
+                self._section_label()
+
+    def _at_target(self):
+        bar = self.workflow_scroll.verticalScrollBar()
+        return bar.value() > 0 and bar.value() >= min(bar.maximum(), self._target_panel.y() - 48)
+
+    def _section_label(self, *_):
+        if vars(self).get("section_jump") is None:
+            return
+        zh = self.language == "zh"
+        deck = self.deck_combo.currentText()
+        short = deck if len(deck) <= 20 else "…" + deck[-19:]
+        if self._at_target():
+            text = "↑ 回到材料与目标" if zh else "↑ Material and goal"
+        else:
+            text = "↓ 牌组与候选卡" if zh else "↓ Deck and cards"
+        self.section_jump.setText(f"{text}   ·   {short}" if short else text)
+        self.section_jump.setToolTip(deck)
+
+    def _jump_section(self):
+        back = self._at_target()
+        target = self.material_input if back else self.deck_combo
+        target.setFocus()
+        self.workflow_scroll.verticalScrollBar().setValue(0 if back else self._target_panel.y())
+        self._section_label()
 
     def _make_panel(self, title_key, object_name):
         panel = QFrame()
@@ -672,9 +688,8 @@ class CardMakerPanel(QWidget):
 
         self.generate_btn = QPushButton(self.t("generate_cards"))
         self._configure_primary_button(self.generate_btn)
-        self.generate_btn.setDefault(True)
-        self.generate_btn.clicked.connect(self._generate_cards)
-        layout.addWidget(self.generate_btn)
+        self.generate_btn.setAutoDefault(False)
+        self.generate_btn.clicked.connect(self._generate_or_setup)
         self.generation_status_label = QLabel()
         self.generation_status_label.setProperty("role", "status")
         self.generation_status_label.setWordWrap(True)
@@ -702,8 +717,9 @@ class CardMakerPanel(QWidget):
             "cards_section",
             "ReviewPanel",
         )
-        layout.addWidget(self._build_cards_section(show_title=False), 1)
+        cards = self._build_cards_section(show_title=False)
         layout.addWidget(self._build_write_section())
+        layout.addWidget(cards, 1)
         return panel
 
     def _make_section(self, title_key, *, elevated=False):
@@ -764,6 +780,7 @@ class CardMakerPanel(QWidget):
 
     def _add_form_row(self, form, label, control):
         self._configure_form_control(control)
+        label.setBuddy(control)
         form.addRow(label, control)
 
     @staticmethod
@@ -786,14 +803,22 @@ class CardMakerPanel(QWidget):
         self.material_help_label = QLabel(self.t("material_help"))
         self.material_help_label.setProperty("role", "secondary")
         self.material_help_label.setWordWrap(True)
-        layout.addWidget(self.material_help_label)
+        help_row = QHBoxLayout()
+        help_row.addWidget(self.material_help_label, 1)
+        self.material_count_label = QLabel(self.t("character_count", count=0))
+        self.material_count_label.setProperty("role", "muted")
+        help_row.addWidget(self.material_count_label)
+        layout.addLayout(help_row)
 
         self.material_input = FileDropTextEdit(
             files_dropped=self._handle_dropped_files,
         )
+        self.material_input.setAcceptRichText(False)
+        self.material_input.setTabChangesFocus(True)
+        self.material_input.setAccessibleName(self.t("material_section"))
         self.material_input.setObjectName("MaterialDropArea")
         self.material_input.setPlaceholderText(self.t("material_placeholder"))
-        self.material_input.setMinimumHeight(240)
+        self.material_input.setMinimumHeight(138)
         self.material_input.textChanged.connect(self._on_material_changed)
         layout.addWidget(self.material_input, 1)
 
@@ -842,7 +867,6 @@ class CardMakerPanel(QWidget):
         self.material_import_warning_label.setVisible(False)
         layout.addWidget(self.material_import_warning_label)
 
-        actions = QHBoxLayout()
         self.example_btn = QPushButton(self.t("use_example"))
         self._configure_secondary_button(self.example_btn)
         self.example_btn.clicked.connect(self._show_example_menu)
@@ -853,13 +877,8 @@ class CardMakerPanel(QWidget):
         self.document_capabilities_btn.clicked.connect(
             self._show_document_capabilities
         )
-        self.material_count_label = QLabel(self.t("character_count", count=0))
-        self.material_count_label.setProperty("role", "muted")
-        actions.addWidget(self.example_btn)
-        actions.addWidget(self.document_capabilities_btn)
-        actions.addStretch()
-        actions.addWidget(self.material_count_label)
-        layout.addLayout(actions)
+        import_row.addWidget(self.example_btn)
+        import_row.addWidget(self.document_capabilities_btn)
         self.retry_failed_imports_btn = QPushButton(
             self.t("retry_failed_imports")
         )
@@ -882,6 +901,11 @@ class CardMakerPanel(QWidget):
 
         mode_form = QFormLayout()
         self._configure_form_layout(mode_form)
+        self.goal_input = QLineEdit()
+        self.goal_input.setMaxLength(300)
+        self.goal_input.textChanged.connect(self._refresh_goal_hint)
+        self.goal_label = self._make_form_label("")
+        self._add_form_row(mode_form, self.goal_label, self.goal_input)
         self.card_mode_label = self._make_form_label(self.t("card_mode"))
         self.card_mode_combo = QComboBox()
         for profile in selectable_card_mode_profiles():
@@ -900,7 +924,7 @@ class CardMakerPanel(QWidget):
 
         self.card_mode_description_label = QLabel()
         self.card_mode_description_label.setProperty("role", "secondary")
-        self.card_mode_description_label.setWordWrap(False)
+        self.card_mode_description_label.setWordWrap(True)
         self.card_mode_description_label.setContentsMargins(
             FORM_LABEL_WIDTH + SPACING_MD,
             0,
@@ -913,6 +937,9 @@ class CardMakerPanel(QWidget):
             self,
             language=self.language,
         )
+        self.learning_intent_selector.prompt_label.setWordWrap(True)
+        self.learning_intent_selector.prompt_label.setFixedWidth(FORM_LABEL_WIDTH)
+        self.learning_intent_selector.prompt_label.setBuddy(self.learning_intent_selector.goal_combo)
         layout.addWidget(self.learning_intent_selector)
 
         self.generation_settings_btn = QPushButton(
@@ -924,6 +951,10 @@ class CardMakerPanel(QWidget):
         )
         settings_entry_row = QHBoxLayout()
         settings_entry_row.addWidget(self.generation_settings_btn)
+        self.share_preferences = QPushButton()
+        self.share_preferences.setCheckable(True)
+        self._configure_secondary_button(self.share_preferences)
+        settings_entry_row.addWidget(self.share_preferences)
         settings_entry_row.addStretch()
         layout.addLayout(settings_entry_row)
 
@@ -983,6 +1014,12 @@ class CardMakerPanel(QWidget):
             self.card_count_label,
             self.card_count_combo,
         )
+        self.budget_label = self._make_form_label("")
+        self.budget_combo = QComboBox()
+        self.budget_combo.addItem("", None)
+        for count in range(1, 31):
+            self.budget_combo.addItem(str(count), count)
+        self._add_form_row(advanced_form, self.budget_label, self.budget_combo)
         self.answer_length_combo = QComboBox()
         self.answer_length_combo.addItem(self.t("answer_length_short"), "short")
         self.answer_length_combo.addItem(self.t("answer_length_medium"), "medium")
@@ -1076,6 +1113,7 @@ class CardMakerPanel(QWidget):
         self.card_count_combo.currentIndexChanged.connect(
             self._on_generation_settings_changed
         )
+        self.budget_combo.currentIndexChanged.connect(lambda *_: self._update_intelligence_estimate())
         self.content_depth_combo.currentIndexChanged.connect(
             self._on_generation_settings_changed
         )
@@ -1098,12 +1136,13 @@ class CardMakerPanel(QWidget):
             layout,
         ) = self._make_section("cards_section")
         self.cards_title_label.setVisible(show_title)
-        self.review_required_label = QLabel(self.t("review_required"))
+        self.review_required_label = QLabel(self._review_hint())
         self.review_required_label.setProperty("role", "secondary")
         self.review_required_label.setWordWrap(True)
         self.review_required_label.setVisible(False)
         layout.addWidget(self.review_required_label)
         self.review_shortcuts_label = QLabel(self.t("review_shortcuts_hint"))
+        self.review_shortcuts_label.setWordWrap(True)
         self.review_shortcuts_label.setProperty("role", "muted")
         self.review_shortcuts_label.setVisible(False)
         layout.addWidget(self.review_shortcuts_label)
@@ -1145,10 +1184,15 @@ class CardMakerPanel(QWidget):
         self.empty_cards_title.setObjectName("EmptyStateTitle")
         self.empty_cards_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_cards_help = QLabel(self.t("no_cards_help"))
+        self.empty_cards_help.setWordWrap(True)
+        self.empty_cards_title.setWordWrap(True)
         self.empty_cards_help.setObjectName("EmptyStateHelp")
         self.empty_cards_help.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        empty_layout.addStretch()
         empty_layout.addWidget(self.empty_cards_title)
+        empty_layout.addSpacing(SPACING_SM)
         empty_layout.addWidget(self.empty_cards_help)
+        empty_layout.addStretch()
         layout.addWidget(self.cards_empty_widget, 1)
 
         self.cards_scroll = QScrollArea()
@@ -1169,6 +1213,8 @@ class CardMakerPanel(QWidget):
             self.write_card,
             layout,
         ) = self._make_section("write_section", elevated=True)
+        self.write_title_label.setText("审核草稿" if self.language == "zh" else "Review draft")
+        self.write_title_label.hide()
         self.write_card.setObjectName("WriteFooter")
         form = QFormLayout()
         self._configure_form_layout(form)
@@ -1177,43 +1223,18 @@ class CardMakerPanel(QWidget):
         self.deck_combo.currentIndexChanged.connect(self._on_deck_changed)
         self.deck_label = self._make_form_label(self.t("deck"))
         self._add_form_row(form, self.deck_label, self.deck_combo)
+        self.model_combo = QComboBox()
+        self.model_label = self._make_form_label("")
+        self.model_combo.addItem("", None)
+        self._add_form_row(form, self.model_label, self.model_combo)
+        self._populate_models()
 
-        self.note_type_combo = QComboBox()
-        self.note_type_combo.currentIndexChanged.connect(
-            self._on_note_type_changed
-        )
-        self.note_type_label = self._make_form_label(self.t("note_type"))
-        self._add_form_row(
-            form,
-            self.note_type_label,
-            self.note_type_combo,
-        )
-
-        self.front_field_combo = QComboBox()
-        self.back_field_combo = QComboBox()
-        self.source_field_combo = QComboBox()
-        for combo in (
-            self.front_field_combo,
-            self.back_field_combo,
-            self.source_field_combo,
-        ):
-            combo.currentIndexChanged.connect(self._on_mapping_changed)
-        self.front_mapping_label = self._make_form_label(
-            self.t("front_mapping")
-        )
-        self.back_mapping_label = self._make_form_label(
-            self.t("back_mapping")
-        )
-        self.source_mapping_label = self._make_form_label(
-            self.t("source_mapping")
-        )
-        for label, combo in (
-            (self.front_mapping_label, self.front_field_combo),
-            (self.back_mapping_label, self.back_field_combo),
-            (self.source_mapping_label, self.source_field_combo),
-        ):
-            self._add_form_row(form, label, combo)
         layout.addLayout(form)
+        self.reverse_btn = QPushButton()
+        self.reverse_btn.setCheckable(True)
+        self.reverse_btn.setVisible(False)
+        self.model_combo.currentIndexChanged.connect(self._on_local_model_changed)
+        layout.addWidget(self.reverse_btn)
 
         self.target_status_label = QLabel()
         self.target_status_label.setWordWrap(True)
@@ -1221,37 +1242,75 @@ class CardMakerPanel(QWidget):
         self.target_status_label.setVisible(False)
         layout.addWidget(self.target_status_label)
 
-        duplicate_row = QHBoxLayout()
-        self.duplicate_btn = QPushButton(self.t("check_duplicates"))
-        self._configure_secondary_button(self.duplicate_btn)
-        self.duplicate_btn.clicked.connect(self._check_duplicates)
-        self.duplicate_status_label = QLabel(self.t("duplicates_unchecked"))
-        self.duplicate_status_label.setProperty("role", "muted")
-        duplicate_row.addWidget(self.duplicate_btn)
-        duplicate_row.addWidget(self.duplicate_status_label)
-        duplicate_row.addStretch()
-        layout.addLayout(duplicate_row)
-
-        self.write_summary_label = QLabel(self.t("write_summary_empty"))
-        self.write_summary_label.setProperty("role", "status")
-        self.write_summary_label.setWordWrap(True)
-        layout.addWidget(self.write_summary_label)
-        self.last_write_label = QLabel()
-        self.last_write_label.setProperty("role", "muted")
-        self.last_write_label.setWordWrap(True)
-        self.last_write_label.setVisible(False)
-        layout.addWidget(self.last_write_label)
-
-        self.write_btn = QPushButton(self.t("write_to_anki"))
+        self.batch_combo = QComboBox()
+        layout.addWidget(self.batch_combo)
+        self.manual_btn = QPushButton()
+        self._configure_secondary_button(self.manual_btn)
+        self.manual_btn.clicked.connect(self._manual_preview)
+        self._local_labels()
+        self.write_btn = QPushButton()
         self._configure_primary_button(self.write_btn)
-        self.write_btn.clicked.connect(self._confirm_and_write)
-        layout.addWidget(self.write_btn)
-        self.write_status_label = QLabel()
-        self.write_status_label.setProperty("role", "status")
-        self.write_status_label.setWordWrap(True)
-        self.write_status_label.setVisible(False)
-        layout.addWidget(self.write_status_label)
+        self.write_btn.clicked.connect(self._save_preview)
         return self.write_group
+
+    def _populate_models(self):
+        from .agent_controller import local_models
+        for model in local_models():
+            if model["kind"] in ("basic", "reverse", "optional_reverse", "cloze", "occlusion"):
+                self.model_combo.addItem(model["name"], model)
+
+    def _on_local_model_changed(self, _index):
+        model = self.model_combo.currentData() or {}
+        self.reverse_btn.setChecked(False)
+        self.reverse_btn.setVisible(model.get("kind") == "optional_reverse")
+        self._manual_label()
+
+    def refresh_local_models(self):
+        """Keep the current selection, draft and reverse switch on template creation."""
+        combo = self.model_combo
+        selected = (combo.currentData() or {}).get("id")
+        blocked = combo.blockSignals(True)
+        try:
+            for i in reversed(range(1, combo.count())):
+                combo.removeItem(i)
+            self._populate_models()
+            current = next((i for i in range(1, combo.count())
+                            if combo.itemData(i)["id"] == selected), 0)
+            combo.setCurrentIndex(current)
+        finally:
+            combo.blockSignals(blocked)
+        if selected and not current:
+            self._on_local_model_changed(0)
+
+    def _manual_label(self):
+        zh = self.language == "zh"
+        kind = (self.model_combo.currentData() or {}).get("kind")
+        self.manual_btn.setText({
+            "occlusion": "画遮挡框并预览" if zh else "Draw image masks",
+            "cloze": "写填空并预览" if zh else "Write a cloze",
+        }.get(kind, "自己写卡并预览" if zh else "Write a card"))
+
+    def _local_labels(self):
+        zh = self.language == "zh"
+        self._section_label()
+        self.goal_label.setText("本次目标" if zh else "This goal")
+        self.reverse_btn.setText("同时生成反向卡" if zh else "Also create reverse cards")
+        self.budget_label.setText("本批上限" if zh else "Batch limit")
+        self.budget_combo.setItemText(0, "沿用偏好或数量设置" if zh else "Use default")
+        self.budget_combo.setToolTip("粘贴材料最多 10 张，导入文档最多 30 张。" if zh else
+                                     "Up to 10 for pasted text, 30 for imported documents.")
+        self.goal_input.setPlaceholderText("例如：练习判断公式何时适用" if zh else "e.g. When does this rule apply?")
+        self.share_preferences.setText("附上个人偏好文字" if zh else "Share notes once")
+        self.generation_settings_btn.setText("更多选项" if zh else "Options")
+        self.share_preferences.setToolTip(
+            "生成会发送材料、目标和结构化选项。仅本次附发已掌握内容、难点和图文语言偏好。"
+            if zh else "Generation sends material, goal and choices. Include known topics, focus and language notes once."
+        )
+        self.model_label.setText("笔记类型" if zh else "Note type")
+        self.model_combo.setItemText(0, "自动选择问答模板" if zh else "Automatic Basic")
+        self._manual_label()
+        self.manual_btn.setToolTip("在本机写卡、附图和预览，无需配置 AI。" if zh else "No API key required.")
+        self.material_input.setAccessibleName(self.t("material_section"))
 
     def _choose_source_file(self):
         paths, _selected_filter = QFileDialog.getOpenFileNames(
@@ -1408,7 +1467,7 @@ class CardMakerPanel(QWidget):
                         estimates,
                         language=self.language,
                         card_limit=card_limit_for_settings(
-                            self._current_generation_settings()
+                            self._document_generation_settings()
                         ),
                     )
                     if estimates
@@ -1507,10 +1566,8 @@ class CardMakerPanel(QWidget):
     def _render_document_queue(self):
         self._clear_layout(self.document_queue_layout)
         rows = self._document_import_queue.safe_rows
+        self.document_queue_container.setVisible(bool(rows))
         if not rows:
-            empty = QLabel(self.t("document_queue_empty"))
-            empty.setProperty("role", "muted")
-            self.document_queue_layout.addWidget(empty)
             self.retry_failed_imports_btn.setVisible(False)
             return
         for index, row in enumerate(rows):
@@ -1699,6 +1756,9 @@ class CardMakerPanel(QWidget):
         self._after_upstream_change()
 
     def _on_material_changed(self):
+        # A failed save must remain editable while the user fixes the source.
+        if not self._manual_fields or self._drafts.saved.get("manual") == self._manual_key():
+            self._manual_fields = {}
         material_text = self.material_input.toPlainText()
         if not self._applying_source_import:
             if self._document_import_queue.safe_rows:
@@ -1743,7 +1803,10 @@ class CardMakerPanel(QWidget):
         self._update_intelligence_estimate()
         self._notify_preferences_changed()
 
-    def _update_intelligence_estimate(self):
+    def _document_generation_settings(self):
+        return self._request_for_goal().limit(self._current_generation_settings())
+
+    def _update_intelligence_estimate(self, *, settings=None):
         level = self._current_intelligence_level()
         has_documents = bool(
             self._document_import_queue.successful_results
@@ -1781,12 +1844,11 @@ class CardMakerPanel(QWidget):
             )
             self.learning_intent_selector.set_recommendation(None)
             return
+        settings = settings or self._document_generation_settings()
         view = present_batch_intelligence_estimate(
             estimates,
             language=self.language,
-            card_limit=card_limit_for_settings(
-                self._current_generation_settings()
-            ),
+            card_limit=card_limit_for_settings(settings),
         )
         self._current_intelligence_estimate_view = view
         self.intelligence_estimate_label.setText(
@@ -1805,7 +1867,7 @@ class CardMakerPanel(QWidget):
         except (TypeError, ValueError):
             recommendation = None
         self.learning_intent_selector.set_recommendation(recommendation)
-        self._update_learning_plan_preview()
+        self._update_learning_plan_preview(settings)
 
     def _confirm_intelligence_generation(self, estimate_view):
         level = self._current_intelligence_level()
@@ -1938,12 +2000,14 @@ class CardMakerPanel(QWidget):
             )
         )
 
-    def _update_learning_plan_preview(self):
+    def _update_learning_plan_preview(self, settings=None):
         results = self._document_import_queue.successful_results
         if not results:
             return
         try:
-            settings = self._current_generation_settings()
+            if settings is None:
+                settings = (self._document_generation_settings() if vars(self).get("budget_combo") is not None
+                            else self._current_generation_settings())
             intent = learning_intent_from_settings(settings)
             plan = build_imported_knowledge_plan(
                 results,
@@ -2060,6 +2124,12 @@ class CardMakerPanel(QWidget):
             or self._document_import_controller.running
         )
 
+    def _generate_or_setup(self):
+        if self._ai_runtime_settings is None:
+            self.window()._open_ai_settings()
+            return
+        self._generate_cards()
+
     def _generate_cards(self):
         if (
             self._generation_controller.running
@@ -2073,7 +2143,7 @@ class CardMakerPanel(QWidget):
         if not self._ai_settings_are_ready():
             self._set_generation_message("generation_requirements")
             return
-        settings = self._ai_runtime_settings
+        request = self._request_for_goal()
         material_text = self.session.material_text
         if len(material_text) > MAX_AI_MATERIAL_CHARS:
             self._set_generation_message("material_too_long")
@@ -2081,13 +2151,21 @@ class CardMakerPanel(QWidget):
             return
 
         generation_settings = self._current_generation_settings()
+        generation_settings = request.limit(
+            generation_settings, capacity=30 if self._document_queue_owns_material else 10
+        )
+        if request.preferences.get("budget"):
+            request = replace(request, preferences={
+                **request.preferences, "budget": generation_settings.card_hard_max,
+            })
+        settings = replace(self._ai_runtime_settings, learning_request=request)
         deck_style_profile = self._deck_style_profile
-        self.session.set_generation_settings(generation_settings)
         has_document_results = bool(
             self._document_import_queue.successful_results
         )
         prepared_run = None
         if has_document_results:
+            self._update_intelligence_estimate(settings=generation_settings)
             prepared_run = self._prepare_intelligent_generation_run(
                 generation_settings,
                 deck_style_profile=deck_style_profile,
@@ -2099,6 +2177,11 @@ class CardMakerPanel(QWidget):
             self._current_intelligence_estimate_view
         ):
             return
+        self.session.set_generation_settings(generation_settings)
+        self._learning_request = request
+        self._last_intelligence_run = None
+        self.retry_failed_generation_btn.setVisible(False)
+        self.share_preferences.setChecked(False)
         self.session.begin_ai_candidate_generation()
         self._clear_generated_state()
         self._render_cards()
@@ -2283,10 +2366,19 @@ class CardMakerPanel(QWidget):
             self._set_generation_message("document_batch_too_complex")
             return None
 
-    def _handle_intelligent_generation_completion(self, completion):
+    def _handle_intelligent_generation_completion(self, completion, *, retry_of=None):
         if self._disposed or self.session.closed:
             return
         run = completion.run
+        if retry_of is not None and (
+            self._last_intelligence_run is not retry_of
+            or run.request_id != retry_of.request_id
+            or run.run_id != retry_of.run_id
+            or run.settings_snapshot != retry_of.settings_snapshot
+            or run.call_budget.level != retry_of.call_budget.level
+            or run.call_budget.reservations[:retry_of.call_budget.call_count] != retry_of.call_budget.reservations
+        ):
+            return
         self._last_intelligence_run = run
         results = self._document_import_queue.successful_results
         self.session.record_document_intelligence_artifacts(
@@ -2318,7 +2410,17 @@ class CardMakerPanel(QWidget):
                 for point in plan_points
             )
         )
-        if successful_zero_card_run:
+        if retry_of is not None:
+            previous = drafts_from_generation_run(retry_of)
+            if drafts and completion.error_code is None:
+                self.session.apply_ai_candidate_card_drafts(drafts, retry_previous=previous)
+            self._build_review_context_by_candidate_id(run)
+            if completion.error_code is not None or len(drafts) <= len(previous):
+                self._set_generation_message("generation_failed")
+            else:
+                self._set_generation_message("generation_success", count=self.session.candidate_count)
+            self._render_cards()
+        elif successful_zero_card_run:
             self.session.complete_ai_candidate_generation_without_cards()
             self._review_context_by_candidate_id = {}
             self._set_generation_message("knowledge_gap_no_cards_requested")
@@ -2378,6 +2480,9 @@ class CardMakerPanel(QWidget):
         if (
             run is None
             or adapter is None
+            or run.request_id != self._next_intelligence_request_id
+            or run.settings_snapshot.get("generation_settings") != adapter.generation_settings.to_safe_dict()
+            or self._intelligent_generation_controller.running
             or not failed_generation_retry_is_available(run)
         ):
             self.retry_failed_generation_btn.setVisible(False)
@@ -2385,6 +2490,21 @@ class CardMakerPanel(QWidget):
             return
         if not self._confirm_failed_generation_retry(run):
             return
+        if self._disposed or self._last_intelligence_run is not run:
+            return
+        # Keep the original goal, structured settings, endpoint and budget.
+        # Only a fresh opt-in may add the current profile's personal notes.
+        request = adapter.runtime_settings.learning_request
+        if request is not None:
+            share = self.share_preferences.isChecked()
+            prefs = task_options(request.preferences)
+            if share:
+                current = self._request_for_goal().preferences
+                prefs.update({k: current[k] for k in FREE_TEXT if k in current})
+            request = replace(request, preferences=prefs, share_text=share)
+            adapter = replace(adapter, runtime_settings=replace(
+                adapter.runtime_settings, learning_request=request
+            ))
         self.retry_failed_generation_btn.setVisible(False)
         self.generation_progress_label.setText(
             self.t("document_run_in_progress")
@@ -2395,7 +2515,7 @@ class CardMakerPanel(QWidget):
             panel = panel_reference()
             if panel is None or panel._disposed:
                 return
-            panel._handle_intelligent_generation_completion(completion)
+            panel._handle_intelligent_generation_completion(completion, retry_of=run)
 
         def handle_progress(progress):
             panel = panel_reference()
@@ -2412,20 +2532,23 @@ class CardMakerPanel(QWidget):
         if submitted is None:
             self.retry_failed_generation_btn.setVisible(False)
             self.retry_failed_generation_btn.setEnabled(False)
+        else:
+            self.share_preferences.setChecked(False)
         self._refresh_product_state()
 
     def _confirm_failed_generation_retry(self, run):
         remaining_cards = max(
             0,
-            card_limit_for_settings(
-                self._current_generation_settings()
-            )
-            - len(run.cards),
+            run.settings_snapshot["generation_settings"]["card_hard_max"] - len(run.cards),
         )
         calls = min(
             len(run.failed_chunk_ids),
             run.call_budget.remaining_calls,
         )
+        if self.share_preferences.isChecked():
+            notice = "本次会附上当前个人偏好文字。" if self.language == "zh" else "This retry includes your current personal notes."
+        else:
+            notice = "本次不会附上个人偏好文字。" if self.language == "zh" else "This retry excludes personal notes."
         buttons = getattr(QMessageBox, "StandardButton", QMessageBox)
         choice = QMessageBox.question(
             self,
@@ -2434,7 +2557,7 @@ class CardMakerPanel(QWidget):
                 "retry_generation_confirmation_body",
                 calls=calls,
                 cards=remaining_cards,
-            ),
+            ) + "\n" + notice,
             buttons.Yes | buttons.No,
             buttons.No,
         )
@@ -2498,6 +2621,7 @@ class CardMakerPanel(QWidget):
             return
         self.cards_empty_widget.setVisible(False)
         self.cards_scroll.setVisible(True)
+        self._refresh_goal_hint()
         self.review_required_label.setVisible(True)
         self.review_shortcuts_label.setVisible(True)
         qualities = tuple(
@@ -2550,6 +2674,8 @@ class CardMakerPanel(QWidget):
             back.setWordWrap(True)
             card_layout.addWidget(front)
             card_layout.addWidget(back)
+            if self._card_images.get(card.id):
+                card_layout.addWidget(QLabel("已附图 · 编辑可更换" if self.language == "zh" else "Image attached · edit to change"))
 
             review_context = self._review_context_by_candidate_id.get(card.id)
             if review_context is not None:
@@ -2668,11 +2794,14 @@ class CardMakerPanel(QWidget):
             )
             group.addButton(keep_btn)
             group.addButton(discard_btn)
-            actions.addWidget(keep_btn)
+            decisions = QHBoxLayout()
+            decisions.addWidget(keep_btn)
+            decisions.addWidget(discard_btn)
+            decisions.addStretch()
+            card_layout.addLayout(decisions)
             actions.addWidget(edit_btn)
             actions.addWidget(copy_btn)
             actions.addWidget(restore_btn)
-            actions.addWidget(discard_btn)
             actions.addStretch()
             card_layout.addLayout(actions)
             self.card_button_groups[card.id] = group
@@ -2866,31 +2995,29 @@ class CardMakerPanel(QWidget):
     def _discard_blocking_cards(self):
         discarded = self.review_use_cases.discard_blocking()
         if discarded:
-            self._clear_duplicate_state()
             self._render_cards()
             self._refresh_product_state()
 
     def _keep_clean_cards(self):
         kept = self.review_use_cases.keep_clean()
         if kept:
-            self._clear_duplicate_state()
             self._render_cards()
             self._refresh_product_state()
 
     def _copy_card(self, card_id):
         source_context = self._review_context_by_candidate_id.get(card_id)
         copied_id = self.session.copy_candidate(card_id)
+        if card_id in self._card_images:
+            self._card_images[copied_id] = dict(self._card_images[card_id])
         if source_context is not None:
             self._review_context_by_candidate_id[copied_id] = dict(
                 source_context
             )
-        self._clear_duplicate_state()
         self._render_cards()
         self._refresh_product_state()
 
     def _restore_card(self, card_id):
         self.review_use_cases.restore_content(card_id)
-        self._clear_duplicate_state()
         self._render_cards()
         self._refresh_product_state()
 
@@ -2899,7 +3026,6 @@ class CardMakerPanel(QWidget):
             return
         self._select_review_candidate(card_id)
         self.review_use_cases.set_decision(card_id, decision)
-        self._clear_duplicate_state()
         self._update_review_coverage()
         self._refresh_product_state()
 
@@ -2910,53 +3036,57 @@ class CardMakerPanel(QWidget):
             for item in self.session.candidate_card_previews
             if item.id == card_id
         )
+        dialog = CardEditDialog(
+            card.front_preview,
+            card.back_preview,
+            self.language,
+            self,
+            image=self._card_images.get(card_id),
+        )
         self._review_editing = True
         try:
-            dialog = CardEditDialog(
-                card.front_preview,
-                card.back_preview,
-                self.language,
-                self,
-            )
-            if not dialog.exec():
+            if not dialog.exec() or self._disposed:
                 return
             front, back = dialog.values()
             self.review_use_cases.replace_content(card_id, front, back)
-            self._clear_duplicate_state()
+            self._card_images[card_id] = dialog.image_fields()
             self._render_cards()
             self._update_review_coverage()
             self._refresh_product_state()
         finally:
+            dialog.deleteLater()
             self._review_editing = False
+
+    def _review_hint(self):
+        request = vars(self).get("_learning_request")
+        if request and self.goal_input.text().strip() and self.goal_input.text().strip() != request.goal:
+            return (f"本批仍按「{request.goal}」保存。若要更换目标，请先保存现有编辑，再重新生成。"
+                    if self.language == "zh" else f"Current goal: {request.goal}. Save edits before generating for another goal.")
+        if self.language == "zh":
+            return "保存后在「草稿与 Agent」继续审核。原样再开会保留审核编辑，改动后另存一批。待核实的来源默认不选。"
+        return "Reopen in Drafts & Agent. Unchanged batches keep review edits. Changes create a new batch. Uncertain sources start unchecked."
+
+    def _refresh_goal_hint(self, *_):
+        self.review_required_label.setText(self._review_hint())
 
     def _read_anki_targets(self):
         self.session.clear_anki_target_selection()
-        self.anki_mapping = None
-        self.anki_field_snapshot = None
-        snapshot = self.write_coordinator.read_targets()
-        self.anki_target_snapshot = snapshot
-        self._set_target_message(
-            None
-            if snapshot.state is BeginnerAnkiReadState.SUCCESS
-            else "target_read_failed"
-        )
-        self._populate_target_options(snapshot)
-
-    def _populate_target_options(self, snapshot):
-        for combo in (self.deck_combo, self.note_type_combo):
-            combo.blockSignals(True)
-            combo.clear()
-            combo.addItem(self.t("select"), None)
-        for deck in snapshot.decks:
-            self.deck_combo.addItem(deck.name, deck.id)
-        for note_type in snapshot.note_types:
-            self.note_type_combo.addItem(note_type.name, note_type.id)
-        for combo in (self.deck_combo, self.note_type_combo):
-            combo.setCurrentIndex(0)
-            combo.blockSignals(False)
-        self._clear_field_options()
+        self.deck_combo.blockSignals(True)
+        self.deck_combo.clear()
+        try:
+            self.deck_options, current = local_decks(self._collection)
+            for deck in self.deck_options:
+                self.deck_combo.addItem(deck.name, deck.id)
+            self.deck_combo.setCurrentIndex(max(0, self.deck_combo.findData(current)))
+        except Exception:
+            self.deck_combo.clear()
+        finally:
+            self.deck_combo.blockSignals(False)
+        self._set_target_message(None if self.deck_combo.count() else "target_read_failed")
+        self._on_deck_changed(self.deck_combo.currentIndex())
 
     def _on_deck_changed(self, _index):
+        self._section_label()
         had_deck_style = self._deck_style_profile.enabled
         self._reset_deck_style()
         deck = self._selected_deck()
@@ -2970,389 +3100,146 @@ class CardMakerPanel(QWidget):
                 "deck_style_target_changed"
             )
             self._after_upstream_change(render_material_count=False)
-        self._update_mapping()
 
-    def _on_note_type_changed(self, _index):
-        note_type = self._selected_note_type()
-        if note_type is None:
-            self.session.clear_anki_note_type_selection()
-            self.anki_field_snapshot = None
-            self._clear_field_options()
-            self._update_mapping()
+    def _request_for_goal(self):
+        goal_input = vars(self).get("goal_input")
+        custom = goal_input.text().strip() if goal_input else ""
+        goal = custom or f"{self.learning_intent_selector.goal_combo.currentText()} · {self.card_mode_combo.currentText()}"
+        method = method_for(self.card_mode_combo.currentData(), goal)
+        if not goal_input:
+            return LearningRequest(method, goal)
+        from .agent_controller import local_preferences
+        preferences = dict(local_preferences())
+        budget = self.budget_combo.currentData()
+        if budget:
+            preferences["budget"] = budget
+        return LearningRequest(method, goal, preferences, self.share_preferences.isChecked())
+
+    def _preview_payload(self, source, items, original_size, request, model):
+        if model.get("kind") == "optional_reverse" and self.reverse_btn.isChecked():
+            for item in items:
+                item["reverse"] = True
+        payload = dict(source=source, goal=request.goal, method=request.method,
+                       items=items, deck_id=self._selected_deck().id, model_id=model.get("id"),
+                       origin="excerpt" if original_size > 100000 else "workbench",
+                       preferences=task_options(request.preferences))
+        return dict(payload, task_id=local_task_id(payload))
+
+    def _local_material(self):
+        docs = ([r.document for r in self._document_import_queue.successful_results]
+                if self._document_queue_owns_material else [])
+        return local_source(self.session.material_text, docs)
+
+    def _input_key(self, source):
+        model = self.model_combo.currentData() or {}
+        return input_key(source, self.goal_input.text().strip(), self.deck_combo.currentData(),
+                         model.get("id"), self.reverse_btn.isChecked(), self.budget_combo.currentData(),
+                         self.learning_intent_selector.goal_combo.currentData())
+
+    def _manual_key(self):
+        return local_task_id(self._manual_fields)
+
+    def _candidate_keys(self, cards, *, submitting=False):
+        keys = {}
+        for card in cards:
+            decision = self.session.candidate_review_decisions.get(card.id)
+            if submitting and decision is BeginnerReviewDecision.SKIP_FOR_NOW:
+                continue
+            keys["card:" + card.id] = candidate_key(
+                card.front_preview, card.back_preview, card.source_excerpt,
+                decision, self._card_images.get(card.id, {}),
+            )
+        return keys
+
+    def unsaved_reason(self):
+        if getattr(self, "_saving_draft", False):
+            return "saving_workbench"
+        if (self._document_imports_pending() or self._generation_controller.running
+                or self._intelligent_generation_controller.running):
+            return "unsaved_workbench"
+        source, _ = self._local_material()
+        keys = self._candidate_keys(self.session.candidate_card_previews)
+        if self._manual_fields:
+            keys["manual"] = self._manual_key()
+        if self._drafts.unsaved(self._input_key(source), keys):
+            return "unsaved_workbench"
+        return None
+
+    def _manual_preview(self):
+        from .agent_controller import review_local
+
+        zh = self.language == "zh"
+        if self._disposed or mw.col is not self._collection or not self._selected_deck():
+            self._set_target_message("target_read_failed")
             return
-        snapshot = self.write_coordinator.read_fields(note_type.id)
-        self.anki_field_snapshot = snapshot
-        if snapshot.state is not BeginnerAnkiReadState.SUCCESS:
-            self._set_target_message("field_read_failed")
-            self._clear_field_options()
-            self._update_mapping()
+        if self._document_imports_pending():
+            self._set_generation_message("document_import_in_progress")
             return
-        self._set_target_message()
-        self.session.select_anki_note_type(
-            note_type.id,
-            note_type.name,
-            snapshot.fields,
-        )
-        self._populate_field_options(snapshot.fields)
-        self._update_mapping()
-
-    def _populate_field_options(self, fields):
-        for combo in (
-            self.front_field_combo,
-            self.back_field_combo,
-            self.source_field_combo,
-        ):
-            combo.blockSignals(True)
-            combo.clear()
-        self.front_field_combo.addItem(self.t("select"), None)
-        self.back_field_combo.addItem(self.t("select"), None)
-        self.source_field_combo.addItem(self.t("no_source"), None)
-        for field_name in fields:
-            self.front_field_combo.addItem(field_name, field_name)
-            self.back_field_combo.addItem(field_name, field_name)
-            self.source_field_combo.addItem(field_name, field_name)
-        suggestion = self.session.suggest_anki_field_mapping()
-        if suggestion.front_field:
-            self._select_field(
-                self.front_field_combo,
-                (suggestion.front_field.casefold(),),
-            )
-        if suggestion.back_field:
-            self._select_field(
-                self.back_field_combo,
-                (suggestion.back_field.casefold(),),
-            )
-        if suggestion.source_field:
-            self._select_field(
-                self.source_field_combo,
-                (suggestion.source_field.casefold(),),
-            )
-        for combo in (
-            self.front_field_combo,
-            self.back_field_combo,
-            self.source_field_combo,
-        ):
-            combo.blockSignals(False)
-
-    def _clear_field_options(self):
-        for combo in (
-            self.front_field_combo,
-            self.back_field_combo,
-            self.source_field_combo,
-        ):
-            combo.blockSignals(True)
-            combo.clear()
-            combo.addItem(self.t("select"), None)
-            combo.blockSignals(False)
-
-    @staticmethod
-    def _select_field(combo, candidates):
-        for index in range(combo.count()):
-            value = combo.itemData(index)
-            if isinstance(value, str) and value.casefold() in candidates:
-                combo.setCurrentIndex(index)
+        source, positions = self._local_material()
+        model = self.model_combo.currentData() or {}
+        cloze = model.get("kind") == "cloze"
+        occlusion = model.get("kind") == "occlusion"
+        saved = self._manual_fields
+        dialog = CardEditDialog(saved.get("front", ""), saved.get("back", ""), self.language,
+                                self, manual=True, cloze=cloze, image=saved, occlusion=occlusion,
+                                needs_picture=not source.strip())
+        try:
+            if not dialog.exec() or self._disposed or mw.col is not self._collection:
                 return
-
-    def _on_mapping_changed(self, _index):
-        self._update_mapping()
-
-    def _update_mapping(self):
-        self._clear_duplicate_state()
-        deck = self._selected_deck()
-        note_type = self._selected_note_type()
-        front_field = self.front_field_combo.currentData()
-        back_field = self.back_field_combo.currentData()
-        source_field = self.source_field_combo.currentData()
-        if (
-            deck is None
-            or note_type is None
-            or self.anki_field_snapshot is None
-            or self.anki_field_snapshot.state is not BeginnerAnkiReadState.SUCCESS
-            or not front_field
-            or not back_field
-        ):
-            self.anki_mapping = None
-            self._refresh_product_state()
-            return
-        self.session.set_anki_field_mapping(
-            front_field,
-            back_field,
-            source_field,
-        )
-        assessment = self.session.assess_anki_field_mapping()
-        if not assessment.complete:
-            self.anki_mapping = None
-            self._set_target_message("mapping_incomplete")
-            self._refresh_product_state()
-            return
-        self._set_target_message()
-        self.anki_mapping = build_beginner_field_mapping_preview(
-            deck=deck,
-            note_type=note_type,
-            available_fields=self.anki_field_snapshot.fields,
-            front_field=front_field,
-            back_field=back_field,
-            source_field=source_field,
-        )
-        self._refresh_product_state()
-
-    def _check_duplicates(self):
-        if not self.session.candidate_card_previews or self.anki_mapping is None:
-            self._refresh_duplicate_copy()
-            return
-        self.session.begin_duplicate_check()
-        results = self.write_coordinator.check_duplicates(
-            self.session.candidate_card_previews,
-            self.anki_mapping,
-        )
-        self.duplicate_results = results
-        if results.state is not BeginnerDuplicatePreviewState.SUCCESS:
-            self.session.record_duplicate_check_error("collection_read_failed")
-            self._refresh_duplicate_copy()
-            self._refresh_product_state()
-            return
-        duplicate_count = sum(
-            item.status is BeginnerDuplicateStatus.POSSIBLE_DUPLICATE
-            for item in results.results
-        )
-        self.session.apply_duplicate_check_preview(
-            len(results.results),
-            duplicate_count,
-        )
-        self._refresh_duplicate_copy()
-        self._prepare_current_write()
-        self._refresh_product_state()
-
-    def _prepare_current_write(self):
-        prepared = self.write_coordinator.prepare(
-            self.session,
-            self.anki_mapping,
-            self.duplicate_results,
-        )
-        final_preview = prepared.final_preview
-        self.final_confirmation_preview = final_preview
-        self.session.apply_final_confirmation_preview(
-            final_preview.candidate_count,
-            len(final_preview.missing_conditions),
-        )
-        preparation = prepared.preparation
-        self.write_preparation = preparation
-        self.write_command = preparation.command
-        command = preparation.command
-        if command is None:
-            self.write_summary = None
+            front, back = dialog.values()
+            image = dialog.image_fields()
+        finally:
+            dialog.deleteLater()
+        self._manual_fields = dict(front=front, back=back, **image)
+        card = SimpleNamespace(source_excerpt=source if len(source) <= 360 else "",
+                               back_preview=back, source_span=None, source_location=None)
+        if source.strip():
+            refs = local_references(card, source, positions, self.language)
         else:
-            written_ids = {item.candidate_id for item in command.cards}
-            qualities = tuple(
-                self.session.quality_for_candidate(candidate_id)
-                for candidate_id in written_ids
-            )
-            field_mapping = (
-                f"Front → {command.front_field}",
-                f"Back → {command.back_field}",
-                *(
-                    (f"Source → {command.source_field}",)
-                    if command.source_field
-                    else ()
-                ),
-            )
-            self.write_summary = build_write_summary(
-                target_deck=command.deck_name,
-                note_type=command.note_type_name,
-                field_mapping=field_mapping,
-                source_label=command.cards[0].source,
-                cards_to_write=command.requested_count,
-                warning_count=sum(item.warning_count for item in qualities),
-                blocking_count=sum(item.blocking_count for item in qualities),
-                duplicate_behavior="skip_possible_duplicates",
-                tags=command.tags,
-            )
-        self._render_write_summary()
-        return preparation
+            source = ""
+            refs = [dict(kind="image", locator="随卡原图" if zh else "Attached image")]
+        item = dict(id="c1", front=front, back=back, evidence=refs,
+                    selected=all(ref["kind"] != "uncertain" for ref in refs),
+                    **image)
+        request = self._request_for_goal()
+        if occlusion or not source:
+            # _request_for_goal already applies the user's goal or their
+            # selected intent. A cloze front can contain its own answers.
+            request = replace(request, method="visual")
+        payload = self._preview_payload(compact_source(source, [item]), [item], len(source), request, model)
+        on_saved = self._drafts.on_saved(self._input_key(source), {"manual": self._manual_key()})
+        review_local(self, on_saved=on_saved, **payload)
 
-    def _render_write_summary(self):
-        last_batch = self.session.last_write_batch
-        if last_batch is None:
-            self.last_write_label.clear()
-            self.last_write_label.setVisible(False)
-        else:
-            self.last_write_label.setText(
-                self.t(
-                    "last_write",
-                    count=last_batch.written_count,
-                    deck=last_batch.target_deck,
-                    timestamp=last_batch.timestamp_utc,
-                )
-            )
-            self.last_write_label.setVisible(True)
-        if self.write_result_summary is not None:
-            result = self.write_result_summary
-            self._set_status_role(
-                self.write_summary_label,
-                "success" if result.written_count and not result.failed_count else "warning",
-            )
-            self.write_summary_label.setText(
-                self.t(
-                    "write_result_summary",
-                    written=result.written_count,
-                    skipped=result.skipped_duplicate_count,
-                    failed=result.failed_count,
-                    deck=result.target_deck,
-                    note_type=result.note_type,
-                    source=result.source_label,
-                    timestamp=result.timestamp_utc,
-                    batch=result.batch_id,
-                    tags=", ".join(result.tags),
-                )
-            )
-            return
-        if self.write_summary is None:
-            self._set_status_role(self.write_summary_label, "status")
-            self.write_summary_label.setText(self.t("write_summary_empty"))
-            return
-        summary = self.write_summary
-        self._set_status_role(
-            self.write_summary_label,
-            "error" if summary.blocking_count else "warning"
-            if summary.warning_count
-            else "success",
-        )
-        self.write_summary_label.setText(
-            self.t(
-                "write_summary",
-                deck=summary.target_deck,
-                note_type=summary.note_type,
-                cards=summary.cards_to_write,
-                skipped=(
-                    self.write_command.skipped_count
-                    if self.write_command is not None
-                    else 0
-                ),
-                warnings=summary.warning_count,
-                blocking=summary.blocking_count,
-                source=summary.source_label,
-                tags=", ".join(summary.tags),
-            )
-        )
+    def _save_preview(self):
+        from .agent_controller import review_local
 
-    def _confirm_and_write(self):
-        preparation = self._prepare_current_write()
-        command = preparation.command
-        if command is None:
-            self._set_write_message("write_failed")
-            self._refresh_product_state()
+        if not self._selected_deck() or self._disposed or mw.col is not self._collection:
+            self._set_target_message("target_read_failed")
             return
-
-        message_box = QMessageBox(self)
-        message_box.setWindowTitle(self.t("confirm_write_title"))
-        message_box.setText(
-            self.t(
-                "confirm_write_body_v1",
-                count=command.requested_count,
-                deck=command.deck_name,
-                warnings=(
-                    self.write_summary.warning_count
-                    if self.write_summary is not None
-                    else 0
-                ),
-                tags=", ".join(command.tags),
-            )
-        )
-        roles = getattr(QMessageBox, "ButtonRole", QMessageBox)
-        cancel_button = message_box.addButton(
-            self.t("cancel"),
-            roles.RejectRole,
-        )
-        cancel_button.setProperty("role", "dialogSecondary")
-        confirm_button = message_box.addButton(
-            self.t("confirm_write"),
-            roles.AcceptRole,
-        )
-        confirm_button.setProperty("role", "dialogPrimary")
-        message_box.exec()
-        confirmed = message_box.clickedButton() is confirm_button
-        if not confirmed:
-            self._set_write_message("write_cancelled")
+        model_combo = vars(self).get("model_combo")
+        model = (model_combo.currentData() or {}) if model_combo else {}
+        if model.get("kind") in ("cloze", "occlusion"):
+            QMessageBox.information(self, "AnkiForge", "生成的问答请选问答模板。填空和图片遮挡请用下方手写入口。"
+                                    if self.language == "zh" else "Select Basic for generated questions. Create clozes and masks manually.")
             return
-
-        # The collection can change after the preview was prepared. Re-read the
-        # candidate fronts after confirmation and require another confirmation
-        # if the writable snapshot changed; never silently bypass duplicates.
-        confirmed_snapshot_id = command.snapshot_id
-        self._check_duplicates()
-        fresh_command = self.write_command
-        if (
-            fresh_command is None
-            or fresh_command.snapshot_id != confirmed_snapshot_id
-        ):
-            self._set_write_message("duplicate_state_changed")
-            self._refresh_product_state()
+        start = max(0, self.batch_combo.currentIndex()) * 30
+        cards = self.session.candidate_card_previews[start:start + 30]
+        source, positions = self._local_material()
+        text, items = local_batch(self.session, cards, source, positions, self.language,
+                                  images=vars(self).get("_card_images"))
+        if not items:
+            QMessageBox.information(self, "AnkiForge", "本批没有待审核卡片。" if self.language == "zh" else "No cards to review in this batch.")
             return
-        command = fresh_command
-
-        self.session.begin_write(
-            command.snapshot_id,
-            command.requested_count,
-            command.skipped_count,
-        )
-        self.write_btn.setText(self.t("write_running"))
-        self.write_btn.setEnabled(False)
-        QApplication.processEvents()
-        result = self.write_coordinator.execute_if_confirmed(True, command)
-        self.session.record_write_result(
-            result.snapshot_id,
-            result.created_note_ids,
-            result.skipped_count,
-            result.failed_count,
-        )
-        self.write_result = result
-        batch_record = None
-        if result.created_note_ids:
-            batch_record = create_last_write_batch_record(
-                snapshot_id=result.snapshot_id,
-                created_note_ids=result.created_note_ids,
-                requested_count=command.requested_count,
-                skipped_count=result.skipped_count,
-                failed_count=result.failed_count,
-                target_deck=command.deck_name,
-                note_type=command.note_type_name,
-                tags=command.tags,
-                source_type=self.session.source_type,
-                language=self.language,
-            )
-            self.session.record_last_write_batch(batch_record)
-        self.write_result_summary = build_write_result_summary(
-            written_count=result.success_count,
-            skipped_duplicate_count=result.skipped_count,
-            failed_count=result.failed_count,
-            target_deck=command.deck_name,
-            note_type=command.note_type_name,
-            source_label=(
-                batch_record.source_label
-                if batch_record is not None
-                else safe_source_label(self.session.source_type, self.language)
-            ),
-            timestamp_utc=(
-                batch_record.timestamp_utc if batch_record is not None else ""
-            ),
-            batch_id=batch_record.batch_id if batch_record is not None else "",
-            tags=command.tags,
-        )
-        if result.success_count and not result.failed_count:
-            self._set_write_message(
-                "write_success",
-                count=result.success_count,
-            )
-        elif result.success_count:
-            self._set_write_message(
-                "write_partial",
-                success=result.success_count,
-                failed=result.failed_count,
-            )
-        else:
-            self._set_write_message("write_failed")
-        self._render_write_summary()
-        self._refresh_product_state()
+        request = vars(self).get("_learning_request") or self._request_for_goal()
+        payload = self._preview_payload(text, items, len(source), request, model)
+        saved = None
+        if vars(self).get("_drafts"):
+            custom = self.goal_input.text().strip()
+            # Generated batches retain their original goal even if the user
+            # has already entered a different goal for the next batch.
+            inputs = None if custom and custom != request.goal else self._input_key(source)
+            saved = self._drafts.on_saved(inputs, self._candidate_keys(cards, submitting=True))
+        review_local(self, on_saved=saved, **payload)
 
     def _after_upstream_change(self, render_material_count=True):
         self._generation_controller.invalidate()
@@ -3381,27 +3268,15 @@ class CardMakerPanel(QWidget):
         self._refresh_product_state()
 
     def _clear_generated_state(self):
+        self._card_images = {}
         self._review_context_by_candidate_id = {}
         self._review_coverage_report = None
         self._current_review_candidate_id = None
-        self._clear_duplicate_state()
-        self._set_write_message()
-
-    def _clear_duplicate_state(self):
-        self.duplicate_results = None
-        self.write_summary = None
-        self.final_confirmation_preview = None
-        self.write_result_summary = None
-        self.write_preparation = None
-        self.write_command = None
-        self.write_result = None
-        self._refresh_duplicate_copy()
-        if hasattr(self, "write_summary_label"):
-            self._render_write_summary()
 
     def _sync_workbench_state(self):
         active_request_id = (
             self._intelligent_generation_controller.current_request_id
+            or self._generation_controller.current_request_id
         )
         return self.workbench_store.synchronize(
             self.session,
@@ -3410,11 +3285,9 @@ class CardMakerPanel(QWidget):
 
     def _refresh_product_state(self):
         self._sync_workbench_state()
+        count = self.session.material_char_count
         self.material_count_label.setText(
-            self.t(
-                "character_count",
-                count=self.session.material_char_count,
-            )
+            self.t("character_count", count=count) if self.language == "zh" else f"{count} chars"
         )
         if (
             self._generation_controller.running
@@ -3434,7 +3307,8 @@ class CardMakerPanel(QWidget):
                 self._ai_settings_are_ready()
                 and not self._document_imports_pending()
             )
-            self.generate_btn.setEnabled(generation_ready)
+            setup = self._ai_runtime_settings is None and not imports_pending
+            self.generate_btn.setEnabled(generation_ready or setup)
             generation_tooltip = (
                 ""
                 if generation_ready
@@ -3445,56 +3319,50 @@ class CardMakerPanel(QWidget):
                 )
             )
             self.generate_btn.setToolTip(generation_tooltip)
-        has_cards = bool(self.session.candidate_card_previews)
-        self.duplicate_btn.setEnabled(
-            has_cards and self.anki_mapping is not None
-        )
-        command = self.write_command
-        if self.session.write_state is BeginnerWriteState.WRITING:
-            self.write_btn.setText(self.t("write_running"))
-            self.write_btn.setEnabled(False)
-        elif command is not None and self.session.has_completed_write_snapshot(
-            command.snapshot_id
-        ):
-            self.write_btn.setText(self.t("write_completed_button"))
-            self.write_btn.setEnabled(False)
-        else:
-            self.write_btn.setText(self.t("write_to_anki"))
-            self.write_btn.setEnabled(
-                bool(
-                    self.write_preparation
-                    and self.write_preparation.can_write
-                )
-            )
+            if setup:
+                self.generate_btn.setText("设置内置生成…" if self.language == "zh" else "Set up built-in AI…")
+                self.generate_btn.setToolTip("打开设置，不发送材料。" if self.language == "zh"
+                                               else "Open settings without sending material.")
+        count = len(self.session.candidate_card_previews)
+        index = self.batch_combo.currentIndex()
+        self.batch_combo.clear()
+        for start in range(0, count, 30):
+            self.batch_combo.addItem(f"{start + 1}–{min(start + 30, count)} / {count}")
+        self.batch_combo.setVisible(count > 30)
+        self.batch_combo.setCurrentIndex(min(max(index, 0), self.batch_combo.count() - 1))
+        self.write_btn.setText("保存草稿并预览" if self.language == "zh" else "Save draft and preview")
+        self.write_btn.setVisible(bool(count))
+        self.write_btn.setEnabled(bool(count) and self._selected_deck() is not None)
+        for button, primary in ((self.generate_btn, not count and self._ai_runtime_settings is not None),
+                                (self.manual_btn, not count and self._ai_runtime_settings is None)):
+            role = "primary" if primary else "secondary"
+            if button.property("role") != role:
+                button.setProperty("role", role)
+                button.style().unpolish(button)
+                button.style().polish(button)
 
     def _selected_deck(self):
-        if self.anki_target_snapshot is None:
+        if not getattr(self, "deck_options", ()):
             return None
         selected_id = self.deck_combo.currentData()
         return next(
             (
                 deck
-                for deck in self.anki_target_snapshot.decks
+                for deck in self.deck_options
                 if deck.id == selected_id
-            ),
-            None,
-        )
-
-    def _selected_note_type(self):
-        if self.anki_target_snapshot is None:
-            return None
-        selected_id = self.note_type_combo.currentData()
-        return next(
-            (
-                note_type
-                for note_type in self.anki_target_snapshot.note_types
-                if note_type.id == selected_id
             ),
             None,
         )
 
     def discard_session(self):
         self._disposed = True
+        for editor in self.findChildren(CardEditDialog):
+            if editor.isVisible():
+                editor.done(0)
+        self._drafts = None
+        self._manual_fields = {}
+        self._card_images = {}
+        self._learning_request = None
         self._review_shortcut_controller.dispose()
         self._generation_controller.close()
         self._intelligent_generation_controller.close()
@@ -3514,22 +3382,14 @@ class CardMakerPanel(QWidget):
         self.material_input.blockSignals(True)
         self.material_input.clear()
         self.material_input.blockSignals(False)
+        self.goal_input.clear()
         self._clear_source_import_feedback()
         self._ai_runtime_settings = None
         self._preferences_changed = None
         if not self.session.closed:
             self.session.close()
         self.workbench_store.close()
-        self.anki_target_snapshot = None
-        self.anki_field_snapshot = None
-        self.anki_mapping = None
-        self.duplicate_results = None
-        self.write_summary = None
-        self.final_confirmation_preview = None
-        self.write_result_summary = None
-        self.write_preparation = None
-        self.write_command = None
-        self.write_result = None
+        self.deck_options = ()
 
     @staticmethod
     def _clear_layout(layout):
@@ -3541,30 +3401,108 @@ class CardMakerPanel(QWidget):
 
 
 class CardEditDialog(QDialog):
-    def __init__(self, front, back, language, parent=None):
+    def __init__(self, front, back, language, parent=None, *, image=None, manual=False,
+                 cloze=False, occlusion=False, needs_picture=False):
         super().__init__(parent)
+        from .review_editor import Media
+
         self.language = language
-        self.setWindowTitle(product_text(language, "edit_card"))
-        self.resize(560, 420)
+        self._cloze = cloze
+        self._occlusion = occlusion
+        self._needs_picture = needs_picture
+        zh = language == "zh"
+        self.setWindowTitle(("自己写卡" if zh else "Write a card") if manual else product_text(language, "edit_card"))
+        self.resize(680 if occlusion else 560, 740 if occlusion else 535)
         layout = QVBoxLayout(self)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        content = QWidget()
+        body = QVBoxLayout(content)
         form = QFormLayout()
-        self.front_input = QTextEdit(front)
-        self.back_input = QTextEdit(back)
+        self.front_input = QTextEdit()
+        self.back_input = QTextEdit()
+        for edit, value, label in ((self.front_input, front, "front"), (self.back_input, back, "back")):
+            edit.setAcceptRichText(False)
+            edit.setTabChangesFocus(True)
+            edit.setAccessibleName(product_text(language, label))
+            edit.setMinimumHeight(68)
+            edit.setMaximumHeight(125 if not occlusion else 80)
+            edit.setPlainText(value)
+        if cloze:
+            self.front_input.setPlaceholderText("例如：一天有 {{c1::24}} 小时。" if zh else "A day has {{c1::24}} hours.")
+        if occlusion:
+            self.front_input.setPlaceholderText("例如：被遮住的刻度读数是多少？" if zh else "What is the hidden reading?")
         form.addRow(product_text(language, "front"), self.front_input)
-        form.addRow(product_text(language, "back"), self.back_input)
-        layout.addLayout(form)
+        form.addRow(("补充（可空）" if zh else "Extra (optional)") if cloze else product_text(language, "back"), self.back_input)
+        body.addLayout(form)
+        self.feedback = QLabel()
+        self.feedback.setWordWrap(True)
+        self.media = Media(self._changed, self.feedback.setText)
+        saved = image or {}
+        self.media.show_item(dict(png=saved.get("image"), caption=saved.get("caption", ""),
+                                  occlusions=saved.get("occlusions", []) if occlusion else []), True, occlusion)
+        self.media.caption.setTabChangesFocus(True)
+        self._original = self._editor_key()
+        body.addWidget(self.media)
+        body.addStretch()
+        scroll.setWidget(content)
+        layout.addWidget(scroll, 1)
+        layout.addWidget(self.feedback)
+        if manual:
+            self.feedback.setText("图片只在本机处理。保存后可在「草稿与 Agent」继续修改。" if zh else
+                                  "Images stay on this device. Reopen saved drafts in Drafts & Agent.")
+        if needs_picture:
+            self.feedback.setText("未提供文字材料。请附一张原图作为依据，或返回工作台添加材料。" if zh else
+                                  "Attach the source image, or go back and add study material.")
         buttons = QHBoxLayout()
         buttons.addStretch()
         cancel_btn = QPushButton(product_text(language, "cancel"))
         cancel_btn.clicked.connect(self.reject)
-        done_btn = QPushButton(product_text(language, "finish_edit"))
-        done_btn.clicked.connect(self.accept)
+        self.done_btn = QPushButton(("保存并预览" if zh else "Save and preview") if manual else product_text(language, "finish_edit"))
+        self.done_btn.clicked.connect(self._finish)
         buttons.addWidget(cancel_btn)
-        buttons.addWidget(done_btn)
+        buttons.addWidget(self.done_btn)
         layout.addLayout(buttons)
 
+    def _editor_key(self):
+        return local_task_id(dict(front=self.front_input.toPlainText(), back=self.back_input.toPlainText(),
+                                  image=self.media.value, caption=self.media.caption.toPlainText(),
+                                  boxes=self.media.image.boxes))
+
+    def reject(self):
+        if self._editor_key() != self._original:
+            ask_discard(self, self.language, "unsaved_card", super().reject)
+        else:
+            super().reject()
+
+    def _changed(self, *_):
+        self.feedback.clear()
+
+    def _finish(self):
+        front, back = self.values()
+        zh = self.language == "zh"
+        if not front or (not back and not self._cloze) or len(front) > 500 or len(back) > 1500:
+            self.feedback.setText("请检查题面（1–500 字）和答案（最多 1500 字，填空可空）。" if zh
+                                  else "Check front (1–500 characters) and back (up to 1500, optional for Cloze).")
+            return
+        if (self._needs_picture or self._occlusion) and not self.media.value:
+            self.feedback.setText("请添加随卡图片。" if zh else "Attach a picture first.")
+            return
+        if self._occlusion and not self.media.image.boxes:
+            self.feedback.setText("在图上拖出至少一个遮挡框。" if zh else "Draw at least one rectangle.")
+            return
+        if len(self.media.caption.toPlainText().strip()) > 240:
+            self.feedback.setText("请把图注缩短至 240 字以内。" if zh else "Shorten the caption to 240 characters.")
+            return
+        self.accept()
+
+    def image_fields(self):
+        if not self.media.value:
+            return {}
+        result = dict(image=self.media.value, caption=self.media.caption.toPlainText().strip())
+        if self._occlusion:
+            result["occlusions"] = list(self.media.image.boxes)
+        return result
+
     def values(self):
-        return (
-            self.front_input.toPlainText().strip(),
-            self.back_input.toPlainText().strip(),
-        )
+        return self.front_input.toPlainText().strip(), self.back_input.toPlainText().strip()

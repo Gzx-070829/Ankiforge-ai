@@ -6,7 +6,7 @@ kept behind a small function so pure Python tests can import submodules on a
 machine that does not have Anki's `aqt` package installed.
 """
 
-__version__ = "0.16.0"
+__version__ = "0.26.1"
 
 _dialog_instance = None
 _menu_action = globals().get("_menu_action")
@@ -91,3 +91,33 @@ def _register_home_entry():
 
 _register_menu_action()
 _register_home_entry()
+
+
+def _register_tasks():
+    try:
+        from aqt import gui_hooks, mw
+        from aqt.qt import QAction
+    except ImportError:
+        return
+    if not hasattr(gui_hooks, "profile_will_close") or not mw:
+        return
+    from .ui.agent_controller import open_tasks, shutdown
+    from .ui.card_feedback import register
+
+    register(gui_hooks)
+    theme_hook = getattr(gui_hooks, "theme_did_change", None)
+    if theme_hook is not None:
+        from .ui.studio_appearance import follow_host
+        theme_hook.append(follow_host)
+
+    action = QAction("AnkiForge AI · 草稿与 Agent", mw)
+    action.triggered.connect(open_tasks)
+    mw.form.menuTools.addAction(action)
+    gui_hooks.profile_will_close.append(shutdown)
+    temporary_close = getattr(gui_hooks, "collection_will_temporarily_close", None)
+    if temporary_close is not None:
+        temporary_close.append(shutdown)
+    return action
+
+
+_task_action = globals().get("_task_action") or _register_tasks()

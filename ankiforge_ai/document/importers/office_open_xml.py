@@ -263,11 +263,11 @@ class DocxImporter(_OfficeImporter):
     importer_id = "docx"
     supported_extensions = (".docx",)
 
-    def import_document(self, path, limits=DEFAULT_DOCUMENT_LIMITS):
+    def import_document(self, path, limits=DEFAULT_DOCUMENT_LIMITS, *, snapshot=None, visuals=None):
         label = get_safe_source_label(path)
         budget = DocumentParseBudget(limits)
         budget.consume_section()
-        with open_validated_archive(path, limits) as archive:
+        with open_validated_archive(path, limits, snapshot=snapshot) as archive:
             _validate_content_types(
                 archive,
                 "word/document.xml",
@@ -297,11 +297,14 @@ class DocxImporter(_OfficeImporter):
                 raise import_error("invalid_office_archive")
             blocks = []
             heading = None
+            heading_number = 0
             for child in body:
                 name = local_name(child.tag)
                 if name == "p":
                     value = _element_text(child)
                     if not value:
+                        if visuals:
+                            visuals(archive, "word/document.xml", child, heading_number)
                         continue
                     style = next(
                         (
@@ -314,9 +317,10 @@ class DocxImporter(_OfficeImporter):
                     has_number = any(
                         local_name(node.tag) == "numPr" for node in child.iter()
                     )
-                    if style.casefold().startswith("heading"):
+                    if style.casefold().startswith(("heading", "标题")):
                         kind = BlockKind.HEADING
                         heading = value
+                        heading_number += 1
                     elif has_number:
                         kind = BlockKind.LIST
                     else:
@@ -382,6 +386,8 @@ class DocxImporter(_OfficeImporter):
                                 budget=budget,
                             )
                         )
+                if visuals:
+                    visuals(archive, "word/document.xml", child, heading_number)
         section = DocumentSection(
             section_id="section-00001",
             heading=heading,
@@ -449,49 +455,69 @@ class PptxImporter(_OfficeImporter):
     importer_id = "pptx"
     supported_extensions = (".pptx",)
 
-    def import_document(self, path, limits=DEFAULT_DOCUMENT_LIMITS):
+    @staticmethod
+    def _slide_directory(archive, limits):
+        required = "ppt/presentation.xml"
+        content_types = _validate_content_types(
+            archive,
+            required,
+            PRESENTATION_MAIN,
+            limits,
+        )
+        _validate_root_relationship(archive, required, limits)
+        root = _office_xml(
+            archive,
+            required,
+            limits,
+            expected_namespace=PRESENTATION_NAMESPACE,
+            expected_root="presentation",
+        )
+        slide_ids = [
+            item.get(_qname(OFFICE_RELATIONSHIPS_NAMESPACE, "id"))
+            for item in root.iter()
+            if local_name(item.tag) == "sldId"
+        ]
+        if any(not relation_id for relation_id in slide_ids):
+            raise _invalid_office()
+        relations = _relationships(
+            archive,
+            "ppt/_rels/presentation.xml.rels",
+            limits,
+            required=bool(slide_ids),
+            expected_type=SLIDE_RELATIONSHIP,
+        )
+        members = []
+        seen_slides = set()
+        for relation_id in slide_ids:
+            member = relations.get(relation_id)
+            if member is None or member in seen_slides:
+                raise _invalid_office()
+            seen_slides.add(member)
+            _require_content_type(
+                content_types, member, SLIDE_CONTENT_TYPE
+            )
+            members.append(member)
+        size = root.find(_qname(PRESENTATION_NAMESPACE, "sldSz"))
+        return members, _attrs(size) if size is not None else {}
+
+    def slide_count(self, path, limits=DEFAULT_DOCUMENT_LIMITS, *, snapshot=None):
+        with open_validated_archive(path, limits, snapshot=snapshot) as archive:
+            members, _ = self._slide_directory(archive, limits)
+            return len(members)
+
+    def import_document(self, path, limits=DEFAULT_DOCUMENT_LIMITS, *, snapshot=None, visuals=None, pages=None):
         label = get_safe_source_label(path)
         budget = DocumentParseBudget(limits)
-        with open_validated_archive(path, limits) as archive:
-            required = "ppt/presentation.xml"
-            content_types = _validate_content_types(
-                archive,
-                required,
-                PRESENTATION_MAIN,
-                limits,
-            )
-            _validate_root_relationship(archive, required, limits)
-            root = _office_xml(
-                archive,
-                required,
-                limits,
-                expected_namespace=PRESENTATION_NAMESPACE,
-                expected_root="presentation",
-            )
-            slide_ids = [
-                _attrs(item).get("id")
-                for item in root.iter()
-                if local_name(item.tag) == "sldId"
-            ]
-            if any(not relation_id for relation_id in slide_ids):
-                raise _invalid_office()
-            relations = _relationships(
-                archive,
-                "ppt/_rels/presentation.xml.rels",
-                limits,
-                required=bool(slide_ids),
-                expected_type=SLIDE_RELATIONSHIP,
-            )
+        with open_validated_archive(path, limits, snapshot=snapshot) as archive:
+            members, size = self._slide_directory(archive, limits)
+            if visuals and hasattr(visuals, "slide_size"):
+                visuals.slide_size(size)
             sections = []
             block_index = 0
-            for slide_number, relation_id in enumerate(slide_ids, 1):
+            for slide_number, member in enumerate(members, 1):
+                if pages is not None and slide_number not in pages:
+                    continue
                 budget.consume_section()
-                member = relations.get(relation_id)
-                if member is None:
-                    raise _invalid_office()
-                _require_content_type(
-                    content_types, member, SLIDE_CONTENT_TYPE
-                )
                 slide = _office_xml(
                     archive,
                     member,
@@ -499,6 +525,8 @@ class PptxImporter(_OfficeImporter):
                     expected_namespace=PRESENTATION_NAMESPACE,
                     expected_root="sld",
                 )
+                if visuals:
+                    visuals(archive, member, slide, slide_number)
                 tables, table_paragraph_ids = _ppt_tables(
                     slide,
                     limits,

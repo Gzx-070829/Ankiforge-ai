@@ -1,6 +1,6 @@
 """Compact product onboarding dialog with no background network behavior."""
 
-from aqt.qt import QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+from aqt.qt import QDialog, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 from .product_i18n import DEFAULT_PRODUCT_LANGUAGE, product_text
 from .style_tokens import SPACING_MD, SPACING_XL
@@ -12,8 +12,8 @@ class HelpDialog(QDialog):
         "help_own_material",
         "help_provider",
         "help_session_key",
-        "help_review",
         "help_learning_goal",
+        "help_review",
         "help_review_shortcuts",
         "help_confirmation",
         "help_test_deck",
@@ -26,7 +26,7 @@ class HelpDialog(QDialog):
         self.use_example_requested = False
         self.setObjectName("HelpDialog")
         self.setWindowTitle(self.t("help"))
-        self.setMinimumWidth(520)
+        self.resize(620, 560)
         self._build_ui()
 
     def t(self, key):
@@ -39,11 +39,19 @@ class HelpDialog(QDialog):
         title = QLabel(self.t("help_title"))
         title.setObjectName("HelpTitle")
         layout.addWidget(title)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        content = QWidget()
+        notes = QVBoxLayout(content)
+        notes.setSpacing(SPACING_MD)
         for key in self.COPY_KEYS:
             label = QLabel("• " + self.t(key))
             label.setWordWrap(True)
             label.setProperty("role", "secondary")
-            layout.addWidget(label)
+            notes.addWidget(label)
+        notes.addStretch()
+        scroll.setWidget(content)
+        layout.addWidget(scroll, 1)
         buttons = QHBoxLayout()
         buttons.addStretch()
         example_btn = QPushButton(self.t("help_use_example"))

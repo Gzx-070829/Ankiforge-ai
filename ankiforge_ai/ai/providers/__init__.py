@@ -8,7 +8,7 @@ from .openai_compatible import OpenAICompatibleProvider
 def create_provider(config):
     """Return the configured provider.
 
-    v0.2 keeps mock as the default safe provider. DeepSeek is a preset that
+    Mock is the offline default. DeepSeek is a preset that
     reuses the same OpenAI-compatible implementation.
     """
     provider_name = (config.ai_provider or "mock").strip().lower()
@@ -18,7 +18,7 @@ def create_provider(config):
         return OpenAICompatibleProvider(config)
 
     raise ValueError(
-        "v0.2 支持 mock、deepseek、openai_compatible；当前配置为 "
+        "支持 mock、deepseek、openai_compatible；当前配置为 "
         f"'{config.ai_provider}'。"
     )
 

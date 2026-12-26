@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import posixpath
 import re
 import stat
@@ -45,20 +46,28 @@ class ValidatedArchive:
         self,
         path: Union[str, Path],
         limits: DocumentLimits = DEFAULT_DOCUMENT_LIMITS,
+        *,
+        snapshot: Optional[bytes] = None,
     ) -> None:
         self.path = Path(path)
+        self._snapshot = snapshot
         self.limits = limits
         self._archive: Optional[zipfile.ZipFile] = None
         self._members = {}
 
     def __enter__(self) -> "ValidatedArchive":
         try:
-            size = self.path.stat().st_size
-            if not self.path.is_file():
-                raise OSError
+            if self._snapshot is None:
+                if not self.path.is_file():
+                    raise OSError
+                size = self.path.stat().st_size
+                source = self.path
+            else:
+                size = len(self._snapshot)
+                source = io.BytesIO(self._snapshot)
             if size > self.limits.max_source_file_bytes:
                 raise _error("file_too_large")
-            archive = zipfile.ZipFile(self.path, "r")
+            archive = zipfile.ZipFile(source, "r")
             self._archive = archive
             self._validate(archive)
             return self
@@ -162,5 +171,7 @@ class ValidatedArchive:
 def open_validated_archive(
     path: Union[str, Path],
     limits: DocumentLimits = DEFAULT_DOCUMENT_LIMITS,
+    *,
+    snapshot: Optional[bytes] = None,
 ) -> ValidatedArchive:
-    return ValidatedArchive(path, limits)
+    return ValidatedArchive(path, limits, snapshot=snapshot)

@@ -33,7 +33,7 @@ _ALLOWED_FIELDS = frozenset(
         "intelligence_level",
     }
 )
-_UI_LANGUAGES = frozenset({"zh", "en"})
+_UI_LANGUAGES = frozenset({"zh", "en", "system"})
 _PROVIDER_NAMES = frozenset({"DeepSeek", "OpenAI", "OpenAI-compatible"})
 _PUBLIC_CARD_MODES = frozenset(
     profile.mode_id for profile in selectable_card_mode_profiles()

@@ -31,16 +31,26 @@ class WorkbenchPreferencesAdapter:
             raise ValueError("preferences path must end in user_files/preferences.json")
         self.path = resolved
 
-    def load(self) -> WorkbenchPreferences:
+    @staticmethod
+    def activate_language(choice: str) -> str:
+        from .ui_locale import activate_language
+        return activate_language(choice)
+
+    def load(self, *, strict=False) -> WorkbenchPreferences:
+        """Only a missing file counts as defaults during a read-modify-write."""
         try:
-            if not self.path.exists() or not self.path.is_file() or self.path.is_symlink():
-                return WorkbenchPreferences.defaults()
+            if self.path.is_symlink() or self.path.parent.is_symlink():
+                raise ValueError("preference path must not use a symlink")
             size = self.path.stat().st_size
-            if size < 2 or size > MAX_PREFERENCES_FILE_BYTES:
-                return WorkbenchPreferences.defaults()
+            if not self.path.is_file() or size < 2 or size > MAX_PREFERENCES_FILE_BYTES:
+                raise ValueError("invalid preference file")
             payload = json.loads(self.path.read_text(encoding="utf-8"))
             return WorkbenchPreferences.from_mapping(payload)
-        except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError):
+        except FileNotFoundError:
+            return WorkbenchPreferences.defaults()
+        except (OSError, ValueError, TypeError, RecursionError):
+            if strict:
+                raise
             return WorkbenchPreferences.defaults()
 
     def save(self, preferences: WorkbenchPreferences) -> None:

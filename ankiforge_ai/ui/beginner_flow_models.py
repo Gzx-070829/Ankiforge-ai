@@ -842,6 +842,8 @@ class BeginnerFlowSession:
     def apply_ai_candidate_card_drafts(
         self,
         drafts: Sequence[BeginnerAICardDraft],
+        *,
+        retry_previous: Sequence[BeginnerAICardDraft] | None = None,
     ) -> None:
         """Show validated AI drafts as disposable review previews."""
 
@@ -854,15 +856,27 @@ class BeginnerFlowSession:
         ):
             raise ValueError("drafts must contain BeginnerAICardDraft values.")
 
+        # A retry returns the entire run, possibly reordered. Compare against
+        # its previous provider snapshot so removed cards stay removed. Keep
+        # edits and copies made even while the retry was in flight.
+        merging = retry_previous is not None
+        if merging:
+            known = {_candidate_id_for_draft(item) for item in retry_previous}
+            known.update(item.id for item in self.candidate_card_previews)
+            resolved = tuple(item for item in resolved if _candidate_id_for_draft(item) not in known)
+            if not resolved:
+                return
         self.ai_draft_revision += 1
-        self.ai_candidate_card_drafts = resolved
+        self.ai_candidate_card_drafts = (
+            self.ai_candidate_card_drafts + resolved if merging else resolved
+        )
         self.ai_draft_state = BeginnerArtifactState.CURRENT
         self.ai_generation_state = BeginnerAIGenerationState.SUCCESS
         self.ai_draft_error_code = None
         self.candidate_revision += 1
-        self.candidate_card_previews = tuple(
+        added = tuple(
             BeginnerCandidateCardPreview(
-                id=f"candidate-{draft.source_candidate_id or draft.id}",
+                id=_candidate_id_for_draft(draft),
                 knowledge_point_id=(
                     draft.knowledge_point_id or f"ai-{draft.id}"
                 ),
@@ -874,15 +888,23 @@ class BeginnerFlowSession:
             )
             for draft in resolved
         )
+        self.candidate_card_previews = self.candidate_card_previews + added if merging else added
         self.candidate_count = len(self.candidate_card_previews)
         self._refresh_candidate_quality()
-        self.candidate_original_content = {
+        originals = {
             item.id: (item.front_preview, item.back_preview, item.source_excerpt)
-            for item in self.candidate_card_previews
+            for item in added
         }
         self.candidate_cards_state = BeginnerArtifactState.CURRENT
         self.candidate_origin = "real_ai_draft"
-        self._clear_from_review("ai_drafts_generated")
+        if merging:
+            self.candidate_original_content.update(originals)
+            self.review_revision += 1
+            self._clear_duplicate_preview_values(BeginnerArtifactState.CLEARED)
+            self._clear_prewrite_previews("ai_drafts_retried")
+        else:
+            self.candidate_original_content = originals
+            self._clear_from_review("ai_drafts_generated")
         self.current_step = BeginnerFlowStep.REVIEW_CANDIDATE_CARDS
 
     def set_generation_settings(

@@ -10,7 +10,7 @@ from itertools import islice
 from types import MappingProxyType
 from typing import Mapping, Optional
 
-from ..pipeline.card_quality import evaluate_card_quality
+from ..pipeline.card_quality import evaluate_card_quality, literal_answer_match
 from ..pipeline.generation_settings import GenerationSettings
 
 from .call_budget import CallPurpose
@@ -180,7 +180,11 @@ def decide_card(
             local_reason_codes,
             local_blocking=True,
         )
-    return _parse_model_decision(model_decision, repair_attempted=repair_attempted)
+    decision = _parse_model_decision(model_decision, repair_attempted=repair_attempted)
+    if decision.action is CriticAction.PASS and "source_value_mismatch" in quality.warning_ids:
+        # An alias or inference can be valid. Keep the candidate for human review.
+        return CriticDecision(CriticAction.FLAG, ("source_value_mismatch",))
+    return decision
 
 
 def _intent_reason_codes(
@@ -344,6 +348,9 @@ def _public_reason_code(rule_id: str) -> str:
 
 
 def _is_locally_grounded(card_text: str, source_text: str) -> bool:
+    literal = literal_answer_match(card_text, source_text)
+    if literal is not None:
+        return literal
     card_normalized = unicodedata.normalize("NFKC", card_text).casefold()
     source_normalized = unicodedata.normalize("NFKC", source_text).casefold()
     card_tokens = {

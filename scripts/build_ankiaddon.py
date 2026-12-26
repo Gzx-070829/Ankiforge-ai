@@ -8,7 +8,12 @@ are intentionally excluded: the .ankiaddon is a runtime-only package.
 
 from __future__ import annotations
 
+import argparse
 import ast
+import hashlib
+import json
+import posixpath
+import subprocess
 import re
 import sys
 import zipfile
@@ -17,6 +22,8 @@ from pathlib import Path, PurePosixPath
 
 SOURCE_DIRECTORY = "ankiforge_ai"
 OUTPUT_PATH = Path("dist") / "ankiforge_ai.ankiaddon"
+SKILLS_PATH = Path("dist") / "ankiforge-skills.zip"
+CHECKSUM_PATH = Path("dist") / "SHA256SUMS.txt"
 TEMP_OUTPUT_NAME = ".ankiforge_ai.ankiaddon.tmp"
 
 BLOCKED_PARTS = {
@@ -110,11 +117,31 @@ TEXT_RUNTIME_SUFFIXES = {
     ".html",
     ".js",
     ".json",
+    ".md",
     ".py",
     ".svg",
 }
 REQUIRED_ARCHIVE_FILES = {
     "__init__.py",
+    "agent/__init__.py",
+    "agent/collection.py",
+    "ai/source_labels.py",
+    "agent/card_faces/__init__.py",
+    "agent/card_faces/learning_1.py",
+    "agent/card_faces/learning_2.py",
+    "agent/card_faces/learning_3.py",
+    "agent/card_faces/pocket_4.py",
+    "agent/card_faces/pocket_5.py",
+    "agent/card_faces/pocket_6.py",
+    "agent/card_faces/pocket_7.py",
+    "agent/card_faces/pocket_8.py",
+    "agent/mobile_capture.py",
+    "ui/review_summary.py",
+    "agent/service.py",
+    "agent/quality.py",
+    "agent/transport.py",
+    "ui/agent_controller.py",
+    "ui/agent_review.py",
     "anki_writer/minimal_write.py",
     "document/__init__.py",
     "importers/source_import.py",
@@ -267,7 +294,8 @@ def _is_non_runtime_file(relative_path: Path) -> bool:
 
 def _collect_runtime_files(source_directory: Path) -> list[tuple[Path, str]]:
     runtime_files: list[tuple[Path, str]] = []
-    for candidate in sorted(source_directory.rglob("*")):
+    # Native Windows Path ordering folds case, unlike POSIX ordering.
+    for candidate in sorted(source_directory.rglob("*"), key=lambda path: path.parts):
         relative_path = candidate.relative_to(source_directory)
         archive_name = relative_path.as_posix()
         archive_path = PurePosixPath(archive_name)
@@ -295,6 +323,21 @@ def _collect_runtime_files(source_directory: Path) -> list[tuple[Path, str]]:
     return runtime_files
 
 
+def _archive_member(name: str) -> zipfile.ZipInfo:
+    info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+    info.create_system = 3  # Unix, matching the regular-file mode below on every host.
+    info.external_attr = 0o100644 << 16
+    return info
+
+
+def _member_bytes(source_path: Path, archive_name: str) -> bytes:
+    content = source_path.read_bytes()
+    member = PurePosixPath(archive_name)
+    if member.suffix.casefold() in TEXT_RUNTIME_SUFFIXES or member.name in {"LICENSE", "mcp-requirements.txt"}:
+        return content.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    return content
+
+
 def _write_archive(
     archive_path: Path,
     runtime_files: list[tuple[Path, str]],
@@ -306,14 +349,9 @@ def _write_archive(
         compresslevel=9,
     ) as archive:
         for source_path, archive_name in runtime_files:
-            # Fixed metadata makes repeated builds from identical sources stable.
-            info = zipfile.ZipInfo(archive_name, date_time=(1980, 1, 1, 0, 0, 0))
+            info = _archive_member(archive_name)
             info.compress_type = zipfile.ZIP_DEFLATED
-            info.external_attr = 0o100644 << 16
-            content = source_path.read_bytes()
-            if PurePosixPath(archive_name).suffix.casefold() in TEXT_RUNTIME_SUFFIXES:
-                content = content.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
-            archive.writestr(info, content)
+            archive.writestr(info, _member_bytes(source_path, archive_name))
 
 
 def _validate_archive(archive_path: Path, expected_names: set[str]) -> int:
@@ -358,7 +396,49 @@ def _validate_archive(archive_path: Path, expected_names: set[str]) -> int:
         return len(names)
 
 
-def build() -> tuple[Path, int, int]:
+BUILD_PIN = Path("dist") / "runtime-source.json"
+
+
+def _runtime_digest(archive: zipfile.ZipFile) -> str:
+    """Fingerprint all normalized runtime bytes, excluding the marker itself."""
+    hasher = hashlib.sha256()
+    for name in sorted(archive.namelist()):
+        if name != "build_info.json":
+            hasher.update(name.encode("utf-8") + b"\0")
+            hasher.update(hashlib.sha256(archive.read(name)).digest())
+    return hasher.hexdigest()
+
+
+def _build_info(archive, freeze=False):
+    digest = _runtime_digest(archive)
+    info = {"runtime_sha256": digest, "state": "development", "commit": None}
+    if freeze:
+        # Compare bytes against the commit, including any extra ignored runtime files.
+        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        files = subprocess.check_output(
+            ["git", "ls-tree", "-r", "-z", commit, "--", SOURCE_DIRECTORY])
+        blobs = {}
+        for entry in files.split(b"\0"):
+            if entry:
+                metadata, name = entry.split(b"\t", 1)
+                blobs[name.split(b"/", 1)[1].decode()] = metadata.split()[2].decode()
+        if subprocess.check_output(["git", "diff", "--name-only", commit, "--", SOURCE_DIRECTORY]):
+            raise BuildError("Commit add-on changes before freezing.")
+        for name in archive.namelist():
+            data = archive.read(name)
+            blob = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+            if blobs.get(name) != blob:
+                raise BuildError(f"Uncommitted or untracked source: {name}")
+        info.update(state="committed", commit=commit)
+    elif BUILD_PIN.is_file():
+        pin = json.loads(BUILD_PIN.read_text(encoding="utf-8"))
+        if (pin.get("runtime_sha256") == digest and pin.get("state") == "committed"
+                and re.fullmatch("[0-9a-f]{40}", str(pin.get("commit")))):
+            info.update(state="committed", commit=pin["commit"])
+    return (json.dumps(info, sort_keys=True) + "\n").encode()
+
+
+def build(*, freeze: bool = False) -> tuple[Path, int, int]:
     repository_root = Path(__file__).resolve().parents[1]
     if Path.cwd().resolve() != repository_root:
         raise BuildError(
@@ -373,17 +453,27 @@ def build() -> tuple[Path, int, int]:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = output_path.parent / TEMP_OUTPUT_NAME
 
-    if output_path.exists():
-        output_path.unlink()
     if temporary_path.exists():
         temporary_path.unlink()
 
     runtime_files = _collect_runtime_files(source_directory)
     expected_names = {archive_name for _, archive_name in runtime_files}
 
+    if "build_info.json" in expected_names:
+        raise BuildError("The build marker is generated, not a runtime source file.")
+    expected_names.add("build_info.json")
     try:
         _write_archive(temporary_path, runtime_files)
+        with zipfile.ZipFile(temporary_path, "a") as archive:
+            stamp = _archive_member("build_info.json")
+            archive.writestr(stamp, _build_info(archive, freeze))
         file_count = _validate_archive(temporary_path, expected_names)
+        with zipfile.ZipFile(temporary_path) as archive:
+            marker = archive.read("build_info.json")
+            if json.loads(marker)["runtime_sha256"] != _runtime_digest(archive):
+                raise BuildError("Runtime fingerprint mismatch")
+            if freeze:
+                BUILD_PIN.write_bytes(marker)
         temporary_path.replace(output_path)
     finally:
         if temporary_path.exists():
@@ -393,16 +483,131 @@ def build() -> tuple[Path, int, int]:
     return output_path.relative_to(repository_root), file_count, size_bytes
 
 
-def main() -> int:
+def _validate_skill_header(name: str, data: bytes) -> str:
+    # Our five headers use single-line YAML scalars. Require a complete header,
+    # a name matching the directory, and one version across the bundle.
+    lines = data.decode("utf-8").splitlines()
+    if not lines or lines[0] != "---" or "---" not in lines[1:]:
+        raise BuildError(f"Incomplete Skill header: {name}")
+    end = lines.index("---", 1)
+    header = lines[1:end]
+    if (f"name: {name.split('/')[0]}" not in header or not any(
+            line.startswith("description: ") and line[13:].strip() for line in header)
+            or not any(line.strip() for line in lines[end + 1:])):
+        raise BuildError(f"Missing Skill metadata or body: {name}")
+    versions = re.findall(r'^  version: "([0-9]+\.[0-9]+\.[0-9]+(?:-dev\.[0-9]+)?)"$',
+                          "\n".join(header), re.MULTILINE)
+    if len(versions) != 1:
+        raise BuildError(f"Missing Skill version: {name}")
+    return versions[0]
+
+
+def _collect_skill_files(root: Path) -> list[tuple[Path, str]]:
+    """Explicit allowlist. Do not traverse client settings or locally installed skills."""
+    names = ["ankiforge", "ankiforge-concept", "ankiforge-formula", "ankiforge-language", "ankiforge-visual"]
+    files = [(root / "skills" / name / "SKILL.md", f"{name}/SKILL.md") for name in names]
+    files += [(root / "LICENSE", f"{name}/LICENSE") for name in names]
+    for guide in ("projects.md", "notes.md", "revision.md", "variation.md"):
+        ref = f"ankiforge/references/{guide}"
+        files.append((root / "skills" / ref, ref))
+    for script in ("forge.py", "forge_mcp.py", "mcp-requirements.txt"):
+        client = f"ankiforge/scripts/{script}"
+        files.append((root / "skills" / client, client))
+    for path, name in files:
+        if path.is_symlink() or not path.resolve().is_relative_to(root):
+            raise BuildError(f"Unsafe skill path: {name}")
+        data = path.read_bytes()
+        if any(pattern.search(data) for pattern in SECRET_PATTERNS.values()):
+            raise BuildError(f"Possible credential in skill: {name}")
+    return files
+
+
+def build_skills() -> Path:
+    root = Path(__file__).resolve().parents[1]
+    files = _collect_skill_files(root)
+    dest = root / SKILLS_PATH
+    temp = dest.with_suffix(".zip.tmp")
     try:
-        output_path, file_count, size_bytes = build()
-    except (BuildError, OSError, zipfile.BadZipFile) as error:
+        _write_archive(temp, files)
+        with zipfile.ZipFile(temp) as archive:
+            if archive.testzip() or archive.namelist() != [name for _, name in files]:
+                raise BuildError("Invalid skill bundle")
+            versions = {_validate_skill_header(name, archive.read(name))
+                        for _, name in files if name.endswith("/SKILL.md")}
+            if len(versions) != 1:
+                raise BuildError("Mixed Skill versions")
+            for _, name in files:
+                if name.endswith(".py"):
+                    _validate_python_member(name, archive.read(name))
+                if name.endswith(".md"):
+                    # Verify references as shipped, including cross-Skill relative links.
+                    for link in re.findall(r"\]\(([^)\s]+)\)", archive.read(name).decode("utf-8")):
+                        if link.startswith(("https://", "#")):
+                            continue
+                        ref = posixpath.join(posixpath.dirname(name), link.split("#")[0])
+                        if posixpath.normpath(ref) not in archive.namelist():
+                            raise BuildError(f"Broken bundled reference: {name} -> {link}")
+        temp.replace(dest)
+    finally:
+        temp.unlink(missing_ok=True)
+    return dest.relative_to(root)
+
+
+def _checksums() -> bytes:
+    return "".join(
+        f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n"
+        for path in (OUTPUT_PATH, SKILLS_PATH, BUILD_PIN)
+    ).encode("ascii")
+
+
+def verify_distribution() -> None:
+    """Read-only verification, including from a GitHub source ZIP without .git."""
+    root = Path(__file__).resolve().parents[1]
+    if Path.cwd().resolve() != root:
+        raise BuildError("Run this check from the repository root.")
+    if CHECKSUM_PATH.read_bytes() != _checksums():
+        raise BuildError("Distribution checksum mismatch")
+    runtime = _collect_runtime_files(root / SOURCE_DIRECTORY)
+    _validate_archive(OUTPUT_PATH, {name for _, name in runtime} | {"build_info.json"})
+    for path, files in ((OUTPUT_PATH, runtime), (SKILLS_PATH, _collect_skill_files(root))):
+        with zipfile.ZipFile(path) as archive:
+            names = [name for _, name in files]
+            if path == OUTPUT_PATH:
+                names.append("build_info.json")
+                marker = _build_info(archive)
+                if (json.loads(marker)["state"] != "committed" or marker != BUILD_PIN.read_bytes()
+                        or marker != archive.read("build_info.json")):
+                    raise BuildError("Add-on build marker does not match the committed runtime")
+            if archive.namelist() != names:
+                raise BuildError(f"Unexpected file list in {path}")
+            for source, name in files:
+                if archive.read(name) != _member_bytes(source, name):
+                    raise BuildError(f"Source differs from {path.name} in {name}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--freeze", action="store_true", help="Pin a committed add-on for reproducible builds")
+    mode.add_argument("--check", action="store_true", help="Verify source, packages and checksums without writing files")
+    args = parser.parse_args()
+    try:
+        if args.check:
+            verify_distribution()
+            print("Verified add-on and Skills against source, build marker and SHA-256 checksums.")
+            return 0
+        output_path, file_count, size_bytes = build(freeze=args.freeze)
+        skills = build_skills()
+        if args.freeze:
+            CHECKSUM_PATH.write_bytes(_checksums())
+    except (BuildError, OSError, ValueError, zipfile.BadZipFile) as error:
         print(f"Build failed: {error}", file=sys.stderr)
         return 1
 
     print(f"Built: {output_path.as_posix()}")
     print(f"Files: {file_count}")
     print(f"Size: {size_bytes} bytes")
+    print(f"Skills: {skills.as_posix()}")
     print("Validation: passed")
     return 0
 

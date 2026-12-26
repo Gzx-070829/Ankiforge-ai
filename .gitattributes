@@ -1,0 +1,17 @@
+# Keep packaged source identical on Windows and Unix.
+*.py text eol=lf
+*.command text eol=lf
+*.cmd text eol=crlf
+*.png binary
+*.pdf binary
+*.pptx binary
+*.ankiaddon binary
+*.zip binary
+*.svg text eol=lf
+*.css text eol=lf
+*.json text eol=lf
+*.html text eol=lf
+*.md text eol=lf
+dist/SHA256SUMS.txt text eol=lf
+examples/**.csv text eol=lf
+tests/fixtures/*.txt text eol=lf

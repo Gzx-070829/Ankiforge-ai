@@ -95,6 +95,10 @@ class MarkdownImporter(DocumentImporter):
 
     def import_document(self, path, limits=DEFAULT_DOCUMENT_LIMITS):
         text, _ = read_text_bounded(path, limits)
+        return self.parse_text(text, path, limits)
+
+    def parse_text(self, text, path="notes.md", limits=DEFAULT_DOCUMENT_LIMITS):
+        """Parse an already bounded snapshot, without writing pasted text to disk."""
         label = get_safe_source_label(path)
         budget = DocumentParseBudget(limits)
         lines = text.splitlines()

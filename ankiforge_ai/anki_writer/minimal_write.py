@@ -1,10 +1,9 @@
-"""Minimal explicit Anki note creation for an immutable beginner command."""
+"""Legacy command types for read-only previews. Direct writes are disabled."""
 
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Optional
 
-from .field_content import render_plain_text_anki_html
 from ..pipeline.write_traceability import validate_tags
 from ..pipeline.write_safety import WriteSafetySnapshot
 
@@ -227,92 +226,17 @@ class BeginnerWriteResult:
 
 
 class MinimalAnkiWriter:
-    """Create only new notes in already-existing Anki structures."""
+    """Compatibility failure result for callers holding an old command."""
 
     def __init__(self, collection):
-        self._collection = collection
+        pass
 
     def write(self, command: BeginnerWriteCommand) -> BeginnerWriteResult:
         if not isinstance(command, BeginnerWriteCommand):
             raise ValueError("command must be a BeginnerWriteCommand.")
-        try:
-            note_type = self._validate_existing_target(command)
-        except Exception:
-            return _all_failed_result(
-                command,
-                "target_unavailable",
-                WRITE_TARGET_ERROR_COPY,
-            )
-
-        results = []
-        for card in command.cards:
-            try:
-                note = self._collection.new_note(note_type)
-                note[command.front_field] = render_plain_text_anki_html(card.front)
-                note[command.back_field] = render_plain_text_anki_html(card.back)
-                if command.source_field:
-                    note[command.source_field] = render_plain_text_anki_html(
-                        card.source
-                    )
-                if command.tags:
-                    add_tag = getattr(note, "add_tag", None)
-                    if not callable(add_tag):
-                        raise ValueError("Anki note does not support tag application.")
-                    for tag in command.tags:
-                        add_tag(tag)
-                operation_result = self._collection.add_note(note, command.deck_id)
-                note_id = _created_note_id(operation_result, note)
-                results.append(
-                    BeginnerWrittenCardResult(
-                        candidate_id=card.candidate_id,
-                        state=BeginnerWrittenCardState.CREATED,
-                        note_id=note_id,
-                    )
-                )
-            except Exception:
-                results.append(
-                    BeginnerWrittenCardResult(
-                        candidate_id=card.candidate_id,
-                        state=BeginnerWrittenCardState.FAILED,
-                        error_code="note_create_failed",
-                        user_message=WRITE_CARD_ERROR_COPY,
-                    )
-                )
-        return BeginnerWriteResult(
-            snapshot_id=command.snapshot_id,
-            card_results=tuple(results),
-            skipped_count=command.skipped_count,
+        return _all_failed_result(
+            command, "review_required", "请在 AnkiForge 审核窗口预览并确认。"
         )
-
-    def _validate_existing_target(self, command: BeginnerWriteCommand):
-        deck = self._collection.decks.get(command.deck_id)
-        if (
-            not isinstance(deck, dict)
-            or deck.get("id") != command.deck_id
-            or deck.get("name") != command.deck_name
-        ):
-            raise ValueError("deck is unavailable.")
-        note_type = self._collection.models.get(command.note_type_id)
-        if (
-            not isinstance(note_type, dict)
-            or note_type.get("id") != command.note_type_id
-            or note_type.get("name") != command.note_type_name
-        ):
-            raise ValueError("note type is unavailable.")
-        raw_fields = note_type.get("flds")
-        if not isinstance(raw_fields, list):
-            raise ValueError("note type fields are unavailable.")
-        field_names = {
-            item.get("name")
-            for item in raw_fields
-            if isinstance(item, dict) and isinstance(item.get("name"), str)
-        }
-        required = {command.front_field, command.back_field}
-        if command.source_field:
-            required.add(command.source_field)
-        if not required.issubset(field_names):
-            raise ValueError("mapped fields are unavailable.")
-        return note_type
 
 
 def _all_failed_result(command, error_code, message):
@@ -329,18 +253,6 @@ def _all_failed_result(command, error_code, message):
         ),
         skipped_count=command.skipped_count,
     )
-
-
-def _created_note_id(operation_result, note) -> int:
-    candidates = (
-        operation_result if isinstance(operation_result, int) else None,
-        getattr(operation_result, "id", None),
-        getattr(note, "id", None),
-    )
-    for value in candidates:
-        if not isinstance(value, bool) and isinstance(value, int) and value > 0:
-            return value
-    raise ValueError("Anki did not return a created note id.")
 
 
 def _validate_count(value: int, name: str) -> None:
