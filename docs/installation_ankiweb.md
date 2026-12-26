@@ -1,43 +1,29 @@
-# Install from AnkiWeb / 通过 AnkiWeb 安装
+# 安装与更新 AnkiForge AI
 
-> AnkiForge AI 是 Anki Desktop 插件，不是共享牌组。不要在 Shared Decks 中搜索，也不能作为网页应用运行。
+[AnkiWeb 插件 1227582295](https://ankiweb.net/shared/info/1227582295) · [GitHub 0.26.1](https://github.com/Gzx-070829/Ankiforge-ai/releases/tag/v0.26.1) · [验证范围](release_notes_v0_26.md)
 
-## 简体中文
+## 选一条安装路径
 
-插件代码：`1227582295`
+| 你现在的情况 | 操作 |
+| --- | --- |
+| 已经从 AnkiWeb 安装 | 在 Anki 桌面端选 **工具 → 插件 → 检查更新**，确认更新 AnkiForge AI，完全退出再重启 |
+| 第一次安装 | **工具 → 插件 → 获取插件**，输入 `1227582295`，安装后重启 |
+| 已用文件安装或需要离线安装 | 下载发布页中的 `ankiforge_ai.ankiaddon`。在 **工具 → 插件 → 从文件安装** 选择原文件，重启。不要先解压 |
 
-1. 打开 Anki Desktop。
-2. 选择 **工具 → 插件 → 获取插件**。
-3. 输入 `1227582295`，确认安装。
-4. 完成后重启 Anki。
-5. 从 Anki 菜单打开 AnkiForge AI。
+**同一环境只启用一份。** AnkiWeb 以 `1227582295` 安装，直接安装文件使用 `ankiforge_ai`。若发现两项，先备份并禁用多余的一份。切换来源可能改变数据位置。先用原来的安装方式找到草稿和课程，再决定是否迁移。不要直接删除文件夹。
 
-AnkiWeb 页面：<https://ankiweb.net/shared/info/1227582295>
+打开 **工具 → AnkiForge AI**。在普通测试牌组用 **试一道例题** 检查试答与翻面。工具菜单缺失或重复时先看[排错](troubleshooting.md)。[新手指南](getting_started.md)里的助手接入是可选步骤。用外部助手时请将配套 Skills 更新到 1.9.0，核对本机连接和目标牌组。
 
-AnkiWeb 提供当前已公开版本。开发分支或 release candidate 需要单独下载 `.ankiaddon` 并人工安装；文档草稿存在并不表示 AnkiWeb 已更新。
+## 升级前先保留一份完整备份
 
-## English
+1. 结束未完成的交接，断开助手。记下正在使用的插件来源、版本和学习库。确认卡片、媒体和草稿已经保存。
+2. 完全退出 Anki。备份整个 Anki 数据目录，包括学习库、媒体、插件的 `user_files` 与配置。另行备份外部引用的原文件和单独存放的工作区。只导出一副牌组不足以保留这些数据。
+3. 升级后先在原配置检查牌组、旧课位置、本人确认的方法和未完成草稿。遇到身份变化、重复、过期或缺失选择时，重新核对。不要移除校验强行写入。
 
-Add-on code: `1227582295`
+本版在独立环境用旧公开包复核过原编号升级。没有自动替换既有笔记类型或更改评分。学习卡与随身卡的新样式需按需选择。多个 Anki 用户配置可能共用同一份插件，测试升级请用独立数据目录。
 
-1. Open Anki Desktop.
-2. Choose **Tools → Add-ons → Get Add-ons**.
-3. Enter `1227582295` and confirm.
-4. Restart Anki.
-5. Open AnkiForge AI from Anki's menu.
+## 退回旧版或停用
 
-AnkiWeb page: <https://ankiweb.net/shared/info/1227582295>
+想恢复原生界面，可关闭封面增强或在插件管理器中禁用后重启。若需完整回退，先备份当前数据，再在不自动同步的独立环境恢复**升级前整套备份**和对应工具。回退不会合并后续变更，请保留两套副本，避免让旧程序直接打开新数据。
 
-This is an add-on, not a shared deck or web app. AnkiWeb serves the latest version that has actually been published; a release-candidate document does not imply that AnkiWeb has been updated.
-
-## Manual `.ankiaddon` install
-
-For an explicitly provided candidate package, open **Tools → Add-ons**, use **Install from file**, select `ankiforge_ai.ankiaddon`, and restart Anki. Verify the package source, SHA-256, version, and manual-acceptance status first. Never install a package containing config, logs, backups, credentials, or Anki collection files.
-
-## Common installation problems
-
-- **Cannot find it in Shared Decks:** use Get Add-ons and the code above.
-- **Old interface after update:** restart Anki and confirm the add-on version.
-- **Add-on fails to load:** record Anki/add-on versions and the safe error message; do not publish API keys or personal collection data.
-
-See [Troubleshooting](troubleshooting.md) for a redacted bug-report checklist.
+卸载插件前请另存草稿、方法和材料。卸载不会撤销已经写入的笔记、卡片、媒体和模板。按需移除项目 Skills 或 MCP 登记。[数据与清理](../PRIVACY.md)说明了独立体验版的不同保存位置。iPhone 与 iPad 可复习已制作的兼容卡片，桌面插件无法在 AnkiMobile 中安装。

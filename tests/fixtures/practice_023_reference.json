@@ -1,0 +1,238 @@
+{
+  "first_cli_to": {
+    "cli_end": {
+      "max_ms": 29442.0,
+      "median_ms": 11267.5,
+      "min_ms": 8697.0,
+      "n": 8
+    },
+    "ready": {
+      "max_ms": 25976.0,
+      "median_ms": 16261.0,
+      "min_ms": 11419.0,
+      "n": 7
+    }
+  },
+  "limits": "Synthetic. Manual transcription for math and graph2. Compare full text independently.",
+  "numeric_crosscheck": {
+    "A1": {
+      "positional": 21,
+      "reversed_all": 27,
+      "same_index": -8,
+      "terms": [
+        [
+          -1,
+          2,
+          20
+        ],
+        [
+          0,
+          1,
+          3
+        ],
+        [
+          1,
+          0,
+          4
+        ]
+      ],
+      "value": 27
+    },
+    "A2": {
+      "A": 6,
+      "B": 2,
+      "distance_uV": 4,
+      "signed_uV": 4
+    },
+    "A4": {
+      "positional": 5,
+      "reversed_all": 5,
+      "same_index": 5,
+      "terms": [
+        [
+          0,
+          1,
+          2
+        ],
+        [
+          1,
+          0,
+          3
+        ]
+      ],
+      "value": 5
+    },
+    "A5": {
+      "points": 20,
+      "relative_percent": 50.0,
+      "wavelength_nm": 450
+    },
+    "B2": {
+      "positional": 17,
+      "reversed_all": 18,
+      "same_index": 6,
+      "terms": [
+        [
+          0,
+          0,
+          6
+        ],
+        [
+          1,
+          -1,
+          12
+        ]
+      ],
+      "value": 18
+    },
+    "B3": {
+      "positional": 21,
+      "reversed_all": 27,
+      "same_index": -8,
+      "terms": [
+        [
+          -1,
+          2,
+          20
+        ],
+        [
+          0,
+          1,
+          3
+        ],
+        [
+          1,
+          0,
+          4
+        ]
+      ],
+      "value": 27
+    },
+    "B5": {
+      "positional": 14,
+      "reversed_all": 11,
+      "same_index": 14,
+      "terms": [
+        [
+          0,
+          1,
+          8
+        ],
+        [
+          1,
+          0,
+          3
+        ]
+      ],
+      "value": 11
+    },
+    "B6": {
+      "A": -2,
+      "B": 4,
+      "distance_uV": 6,
+      "signed_uV": -6
+    },
+    "B7": {
+      "positional": 21,
+      "reversed_all": 27,
+      "same_index": -8,
+      "terms": [
+        [
+          0,
+          2,
+          -15
+        ],
+        [
+          1,
+          1,
+          -2
+        ]
+      ],
+      "value": -17
+    },
+    "B8": {
+      "points": -20,
+      "relative_percent": -40.0,
+      "wavelength_nm": 550
+    },
+    "installed_first": {
+      "reversed_all": -9,
+      "terms": [
+        [
+          -1,
+          2,
+          -3
+        ],
+        [
+          0,
+          1,
+          2
+        ],
+        [
+          1,
+          0,
+          -8
+        ]
+      ],
+      "value": -9
+    },
+    "installed_variation": {
+      "reversed_all": -9,
+      "terms": [
+        [
+          -1,
+          1,
+          6
+        ],
+        [
+          0,
+          0,
+          4
+        ]
+      ],
+      "value": 10
+    },
+    "nearby": {
+      "points": 20,
+      "relative_percent": 66.66666666666667,
+      "wavelength_nm": 500
+    },
+    "polished_first": {
+      "reversed_all": 12,
+      "terms": [
+        [
+          -2,
+          2,
+          20
+        ],
+        [
+          -1,
+          1,
+          -2
+        ],
+        [
+          0,
+          0,
+          -6
+        ]
+      ],
+      "value": 12
+    },
+    "polished_variation": {
+      "reversed_all": 0,
+      "terms": [
+        [
+          -2,
+          2,
+          20
+        ],
+        [
+          0,
+          0,
+          -6
+        ]
+      ],
+      "value": 14
+    }
+  }
+}

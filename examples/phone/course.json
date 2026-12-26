@@ -1,0 +1,6 @@
+{
+  "format": "ankiforge.capture.1",
+  "subject": "统计学",
+  "goal": "区分两个条件",
+  "text": "判定条件写成 p < α 且 n > 30。\n若 n = 30，两个条件还能同时成立吗？"
+}

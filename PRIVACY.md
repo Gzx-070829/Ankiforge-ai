@@ -1,25 +1,92 @@
-# Privacy
+# AnkiForge AI 隐私与本地数据 · 0.26.1
 
-AnkiForge AI runs locally as an Anki Desktop add-on. It does not proactively collect telemetry and does not include an AnkiForge account or cloud database.
+本插件不设账号、云数据库或遥测。手写卡和试答可离线使用。助手、内置服务和 Anki 同步各自有独立的数据流。请只向可信服务提供有权分享的材料。
 
-## Material sent to an AI provider
+## 可选 Windows 独立体验版
 
-File selection, drag-and-drop import, example loading, parsing, quality checks, and review state are local. When—and only when—you explicitly click Generate, the current study material and generation instructions are sent to the AI provider and endpoint you configured. The provider may process or retain that content under its own privacy policy and terms; review them before sending sensitive material.
+- 01 练一道示例.cmd 在 %TEMP% 下新建 forge-1226- 开头的临时目录。关闭整个隔离 Anki 后清理。强退或断电可能留存本次目录。
+- 02 明天继续这门课.cmd 首次同意后单独保存在 %LOCALAPPDATA%\AnkiForge-Night-0261。课程、方法、草稿与本课 Anki 数据会保留。本机生成卷积练习，无需共享给助手。01 和 02 不开启助手连接。
+- 主入口与 03 用我和助手讨论的材料.cmd 首次同意后单独保存在 %LOCALAPPDATA%\AnkiForge-Lab-0261。课程、方法、草稿和已写入内容会保留。每次连接初始关闭。本人启用连接后，持有本机连接凭据的程序可在授权范围内访问数据。工具与连接文件放在本次临时目录，退出后清理。
+- 02 与 03 无自动清理期限。关闭所有隔离窗口，备份需要保留的数据，核对完整路径后只处理目标文件夹。删除解压包不会清除保留库。旧版用旧包和原目录，本版不读取、不迁移、不合并。
+- 接续课程时，复制内容包括自己写的文字、目标课、牌组名称和编号、核对值。核对值不能代替连接凭据。工具路径仅在展开并勾选后附带，可能包含本机用户名。复制会写入系统剪贴板，不会自动发送。剪贴板历史、已发到其他应用的副本都需另行管理。撤权只限制后续读取。
+- 其他入口里的「离线试答.html」 的网页试答只放在页面内存。手机待办在本地生成 JSON，下载、中转和导入的副本要分别管理。体验记录.txt 由本人填写，程序不采集，请勿一并外发。
 
-The add-on's local controls do not extend to third-party providers, operating-system logs, Anki, or other software on the device.
+## 日常使用桌面插件
 
-## API key
+工作台与助手记录保存在当前 Anki 用户配置下。升级前请备份完整数据，尤其是学习库、媒体与 `ankiforge-review.sqlite3`。请勿把学习库、连接文件或本机日志附在公开问题中。
 
-The API key is session-only. It is held in memory for the current add-on window and is not intentionally written to config, logs, documentation, test snapshots, the `.ankiaddon` package, or Anki fields. Closing the window clears the runtime setting. If a key is ever exposed, revoke or rotate it with the provider immediately.
+## 试学与接手
 
-## Anki data
+试答框中的文字留在当前窗口，关闭后不恢复。位置、翻面记录、仍需重看和标记等草稿状态会在本机保存，不计入 Anki 复习评分。标记的原因与自定义意见在用户指定范围交接后可随该请求返回。长期档案需要另行确认。为展示局部差异，本机草稿还会暂存近期改动字段的原值，清理草稿时一并处理。
 
-The add-on reads only the Anki metadata needed for the user-selected target and duplicate check. New notes are written only after card review, field mapping, duplicate checking, a write summary, and final confirmation. The normal workflow does not automatically edit or delete existing notes/cards, decks, note types, or fields.
+临时交接任务的短句默认带请求短码。本次允许发现时，本机连接能列出开放请求的类别、短码和到期时间。多个匹配需要明确选择。不同本机助手可能使用同一份连接，无法仅靠这个短码识别调用者。选题交接只返回该次选题，修改回执只列实际提交的条目。已知任务编号的程序仍有现有的任务查询权限。请只在可信环境启用连接。撤回与到期限制后续取件，不能收回已读到的材料。
 
-Source labels are shortened and must not contain a complete local path. Internal note IDs used for the current last-write batch are not shown in the normal UI and are not uploaded by AnkiForge AI.
+## 生成与传输
 
-## Files and diagnostics
+* **手写或内置生成** 工作台选择文件、解析和筛查都在本机进行。可选的本地解析后端属于独立软件。点击生成或明确重试时，工作台会向你选择的 Provider 发送材料、指令和必要上下文。手写和预览无需调用模型。个人偏好中的文字仅在勾选后附加到这次生成，重试也要重新选择。主动启用的 DeckStyle 会读取所选牌组最多 20 条笔记制作摘要。不同服务可能保留输入。工作台 API key 和自定义地址只在窗口会话中使用，插件不把它们存入草稿、配置或日志。
+* 使用外部 Agent 时，交给它的材料可能由其服务处理。使用配套 CLI 或可选的独立 MCP 进程时，Agent 能读取开放的任务和偏好。MCP 用独立 Python 环境，安装依赖时可能联网。配置文件可能暴露本机目录。仅向它指定单独的授权图片文件夹，目录里只放愿意交给本次客户端处理的图片。插件不会为这条路径另调模型。请自行核对客户端权限、对话记录和服务商政策。不要把密钥放在材料、卡片、任务编号、偏好或命令行中。
+* 本机连接默认关闭。用户主动启用后只在 127.0.0.1 的随机端口接收请求。通过双方随机挑战和 HMAC 校验，传输未加密。临时连接文件为 `~/.ankiforge/link.json`，含敏感凭据，勿分享或提交。正常断开会删除本实例的连接文件，空锁文件可能保留。异常退出后文件可能残留，重新启用时会换令牌。关闭任务管理窗口仍保持连接，需手动断开或关闭用户配置。
+* 同一系统账号下可读取连接文件的进程能获取牌组名、支持的模板和字段、偏好、已知编号任务的内容与回执，并能提交和修订草稿。插件不向客户端提供批准、任意本地路径、通用查询或直接写入工具。该边界不能隔离能直接操作桌面、文件系统或 Anki 的其他进程。不可信的公共电脑请勿启用。
+* 已有笔记查询默认关闭。明确指定一个普通牌组才开放，断开连接后失效。不含子牌组、跨牌组或筛选中的笔记。关键词按页查询，默认每页 5 条，最多 10 条。可反复查询，分页不是累计读取上限。返回笔记及模板编号、图片有无、题答和可编辑性。可编辑项还返回补充和修订标识，完整题答和补充各限 500、1500、600 字。结果不含图片文件或复习日志。提交更新草稿后，具备相应权限的客户端可看到该任务的题答、摘录和修改结果。撤销查询权限会收起该类任务的敏感字段，已交给调用方的内容无法收回。
+* **请 Agent 复核** 允许你短时开放当前任务的工作台全文和选中卡片的整张随卡图。两项都默认关闭。开放后，能使用该连接的其他本机程序也可能读取未摘录段落和图证框外的内容。授权只存内存，最长 10 分钟。可在审核窗收回，换版、关闭审核、断开、更换牌组读取范围或切换资料库也会失效。关闭工作台不会收回审核窗口中的授权。复制请求会把任务编号、版本和复核说明放入系统剪贴板。已经给客户端或剪贴板的内容不能通过撤销授权收回。详见[复核与外部服务](docs/ai_settings_and_privacy.md)。
+* **学习任务** 默认将输入、提取文字和可用图像保存在本机。勾选“仅引用原文件”时，记录路径、版本、章节标题、位置和计划，读取时重新核对原件。目录、备注、摘录、图片或学习点本身也可能包含敏感信息。Agent 主动导入的任务可供本次连接按范围继续。在 Anki 发起时，主动点“交给已有 Agent”才会开放所选章节、整张图片、任务要求、计划和相关批次。共享限当前连接 30 分钟，可在“更多”中提前停止。取消共享阻止后续项目访问，已经生成的草稿、摘录、任务编号及对方已读取的资料须另行管理。
+* 勾选项修订在对应版本和连接内限时 10 分钟，只能用该请求改动所选的题面和答案。用户可撤回这次请求。单次修订范围不代替连接自身的权限边界。原卡反馈需先授权查询牌组，限已选的至多十条同类型笔记，提供已有文字、用户说明、可用摘录和当前修订标识。请求限当前连接和牌组，十分钟内可用于创建一份草稿，不自动更新原笔记。
+* 连接后读取能力时可取得学习偏好，包括“已掌握”“难点”等自由文字。普通非项目草稿只另存基础、预算、详略及方向等结构化选项。学习项目保存完整生效要求、排除内容和目标。在课程设置和方法中也请勿填写密钥。启用的方法摘要可随匹配的项目返回。导出方法包不会附带档案，但方法文字本身可能含有私人内容。暂存在本机的审核编辑不自动传给 Agent，**保存并预览** 后成为任务内容。任务编号请使用无意义的随机值。
 
-Markdown, TXT, and DOCX import is local. PDF receives fallback guidance; the add-on does not upload it for parsing, run OCR, or scan an Obsidian vault. User-facing errors should not expose stack traces, complete paths, API keys, or provider response bodies.
+## 课程与个人方法
 
-Before sharing an issue, screenshot, fixture, or log, remove personal material, complete paths, note IDs, collection data, credentials, and authorization headers.
+- 默认课程、课程使用许可、查询旧卡和共享材料分别控制。允许已连接的助手沿用后，在同一个系统账号下，能调用连接并选定目标牌组的程序都可能获得该课程的生效偏好、练习重点、要求和相关方法摘要。无需先开放该牌组的笔记。不要将短码视为身份认证。
+- 在 Anki 明确交接项目时，开放范围包含所选课程的本次要求。项目可独立于默认牌组授权。要结束已经交接的项目，请另行停止共享。断开会使本次连接的许可失效。默认课的长期授权在下次连接仍有效，需在「学习偏好 → 牌组与课程」暂停、解绑或取消许可并保存。
+- 「以后也这样问」只在本机处理所选条目。原因输入框随窗口关闭清空。提取出的文字可以编辑，核实后再选择试用或保存。把个人经历写进规则、关键词、例外或课程说明，可能让助手在适用时看到这些文字。保存卡片的操作与保存方法分开。
+- 本次试用与临时跳过只在对应连接的十分钟内有效，匹配的新批次成功提交后不再提供。临时规则到期后由本机服务清理。任务会留存起草时的方法名称、版本、范围和本次选项。解绑或移除方法不会抹去旧稿、已读内容、备份或导出的副本。
+- 导出方法包不附加课程绑定、牌组、授权和编辑历史。方法名、适用条件、指令、案例和出处本身仍可能有隐私，分享前逐项核对。试学回访代号和所写的临时答案仅保留在当前窗口，选择、进度和修改标记可保留在本机记录里。
+
+## 本机保存与清理
+
+|位置|保存内容|清理方式|
+|---|---|---|
+|手写或内置生成窗口内存|原材料、生成过程、未保存改动、会话密钥|关闭工作台。已保存的草稿单独管理|
+|插件 user_files|非敏感设置 preferences.json、窗口状态等|退出 Anki 后按需备份并重置对应设置文件|
+|当前 Anki 用户配置目录下的 ankiforge-review.sqlite3|未加密。任务编号、请求摘要、版本、目标指纹、题答、补充、摘录与位置、规范化 PNG、图注、遮挡框、选择、本机暂存编辑、内容变更关系、待对照的简答、复核结论、建议与未覆盖处、批准摘要、逐项结果、标记、笔记和卡片 ID、个人偏好。原位修改还需存更新前字段、标识和修订依据，可能保留原图|在“草稿与 Agent”打开任务，草稿先取消，再清除记录正文。长期偏好另点“清除长期偏好”|
+|同一个本机 SQLite 文件的学习任务记录|首页未提交输入和文件路径、项目编辑草稿、导入的章节与图像或原件路径、范围、计划与版本、通用及课程偏好、方法、勾选要求、反馈说明与选中笔记的核对标识|首页“清空输入”，项目“更多 → 清理任务材料”，学习偏好中清除、停用或移除。另行清理审核记录|
+|Anki 学习库与媒体库|经确认的新建或修改的字段、模板允许的来源、追踪标签和图片。用户确认创建独立类型时还会保存该类型|按 Anki 自身的撤销、浏览和媒体管理方式处理。清理插件记录不删除笔记或媒体|
+
+普通的无项目草稿只用原文逐字核对和计算摘要，不另存整份原始输入。学习项目及其输入缓存按上表在本机保存。摘录、题答、复核理由和建议中可能包含原文，短材料甚至可能全部包含。程序核对摘录在本次给定文本中的位置。同一句多次出现时，工作台会优先匹配原文档与区块，Agent 可指定位置，未指定时显示首次匹配。程序不能认证文献和页码。文件名、图片及题答本身也可能含个人信息。
+
+清除正文后保留任务编号以拒绝重放。SQLite 可能产生同名 .lock、临时日志等文件。若需彻底重置本地任务记录，请先核对未决任务，正常退出 Anki，备份后移走本插件专有的 ankiforge-review.sqlite3 及其同名辅助文件。此举会失去恢复与防重记录。不要操作 collection.anki2。操作系统备份、磁盘恢复、第三方日志和已同步内容不在插件清理范围内。
+
+新增查重会在当前库本地读取同类型的第一字段。已明确授权的原位修改按目标牌组检查。回读使用提交证据、标识和字段等核对结果。确认更新会修改已有笔记，保留原有卡片和调度。用户可以单独确认创建 AnkiForge Basic 或 AnkiForge 学习卡，插件不改写原模板。Anki 自身的同步和备份策略仍然适用。使用前请阅读[恢复和撤销说明](docs/write_safety_and_traceability.md)。
+
+## English summary
+
+Learning projects and unsent inputs are saved locally, including extracted text and images in copy mode or file paths and metadata in reference mode. A project handoff grants access to selected material for up to 30 minutes in the current connection. Clearing project material leaves separate drafts, published notes, and copies clients already received intact. A scoped revision request or feedback ticket lasts up to ten minutes. Generation in the classic workbench sends material to the chosen provider on explicit action. External agents have their own data policies. Keys are session-only. Opt-in authenticated loopback traffic is unencrypted and trusts the local OS account. Do not share the link file. A connected client can read saved preferences, including free text. A separate grant allows repeated searches of one deck and proposals to edit notes. A separate, optional grant lets connected clients retrieve the entire workbench text or selected images, including pixels outside any marked region, for one draft version for up to ten minutes. Closing the review or disconnecting revokes access. Clients may retain prior copies. Review notes and suggestions remain in the local task database. Approval happens in Anki. Saved drafts, local edits, original fields for proposed changes, quotes, PNGs, preferences and receipts are stored unencrypted per profile. Clear records through the task window. An identifier remains to reject replay. Removing local records leaves Anki notes, media, sync and external backups unchanged.
+
+## 这次交给助手的内容
+
+本机连接允许同一系统用户下可用此连接的程序读取当前通用偏好。请在信任的电脑上按需启用。指定课程的要求、旧卡访问、项目材料、单次换题和原图分别授权。只取消换题的课程方法时，题目本身的语种代码仍会随题发送。已复制短句不会自动发给助手。
+
+明确停止共享会撤回交接。只暂停一门课程时，没有改过内容且未过期的项目交接可在原课恢复后继续。若需要永久中止，请直接停止共享。旧记录无法确定字段来源时，交接前可查看具体内容并选择仅本次不附带。已由其他程序取得的资料无法追回。
+
+手机待办留在本机。另存独立副本时会暂存一条本机回执，供中断后认回同一份任务。回执不含材料正文和文件路径。图片缩放位置只存在当前阅读窗口内。它不写入笔记、学习记录或工具结果。
+
+## 样例、图像与处理边界
+
+固定讲义和手机样例是合成数据。Windows 临时库启动时已有一张原生示例供翻面。试学和临时练习不生成正式评分。独立导入六卡样例会向接收的资料夹增加笔记和媒体，正式复习的评分会进入历史。只在空白、无日常同步的环境使用。
+
+「从原图裁出题图」另存新的 PNG，不改原文件。已有草稿的「裁出题图」只将裁片放进本次卡面和关联媒体，原件可保留在本机任务库。旧版本、项目资料、已分享的图和备份须分别处理。CSS 显示区域、遮挡和缩放都无法删除媒体中原有的答案。请在分享或写入前检查实际要分享的文件、图注、来源和替代文字。
+
+共享后的任务可由本机获准工具读取。关闭课程授权不等于关闭全局偏好或撤回已传副本。手机待办经本人选取后保留在本机任务中，不自动传输。界面语言独立保存。制卡语言代码可随所授权的任务送给助手。不要将私人文本或凭据放在全局偏好中。诊断会读取本机连接状态，不查看客户端登记，不调用模型。
+
+## 库、连接与副本
+
+01 临时体验入口在独立临时目录安装插件与合成练习，不加载日用学习库，关闭临时 Anki 后尝试清除。异常断电、崩溃或文件占用可能留下本次临时目录。请勿导入个人资料或登录同步。离线导览仅在当前页面内保存试答。
+
+安装版沿用按牌组、按连接授权。摘要批量取详情仍需在同一授权和查询范围，下次连接不能继承上次读卡权限。手写的本机示例与改题原因不随课程要求发给助手。主动导出方法文件会包含示例，分享前请检查。试学依据优先从当前版本的本地材料定位，查看依据本身不会授权助手。接续对话仅在本人点击复制时写入系统剪贴板。
+
+## 临时练习与封面
+
+在试学中换题或在复习中选择「稍后再练」，先在当前学习库的本机工作区保存请求。助手不会因点击「稍后再练」自动拿到旧卡。授权后可在十分钟内接收这次题目、答案、必要依据、学习目标和补充疑问。图像和课程方法由界面单独选择。读旧卡需先获准查询对应牌组。允许发现时，同一系统账户内持有本机连接权限的客户端可能找到这项交接。已经读出的内容无法通过撤回收回。
+
+练习请求、回稿和你选择记录的感受默认留在本机直到单条删除。通过工作台的「添加材料 → 临时练习记录」或练习窗口的更多操作删除。已加入待审的独立候选、写进 Anki 的笔记和已确认的个人方法需分别处理。临时自评既不写入 Anki 评分，也不生成长期画像。
+
+内置封面随插件离线提供。自选封面的缩略图和显示设置在当前用户配置目录的 `ankiforge-appearance` 中按学习库分开。插图不写入正式卡片、图证、方法包或助手请求。切换封面不改变原图。恢复默认时尝试清理旧缩略图。研究图作为制卡证据有单独的复制与授权规则。

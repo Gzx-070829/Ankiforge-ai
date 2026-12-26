@@ -1,37 +1,26 @@
-# Card Modes and Templates / 卡片模式与模板
+# 卡片模式与模板
 
-模式表达学习目标，模板表达卡片应如何组织。默认模式是 `concept`；模板系统是纯 Python，不创建字段、笔记类型或牌组。
+在 0.19.0 工作台，**卡片模式**决定内置 AI 如何出题，**笔记类型**决定 Anki 如何显示正反面、生成几张卡。比如想练术语含义，可选定义模式。还要看含义想起术语，就选双向笔记类型，并检查反向题是否只有一个合理答案。
 
-| Mode | Default template | 适合内容 | 重点 |
-| --- | --- | --- | --- |
-| `concept` | `concept` | 原理、原因、意义 | 一个概念，解释清楚 |
+## 内置 AI 生成问答
+
+| 模式 | 默认生成模板 | 适合内容 | 核对重点 |
+|---|---|---|---|
+| `concept` | `concept` | 原理、原因、意义 | 默认模式，一题讲清一个概念 |
 | `definition` | `definition` | 术语、定义、特征 | 明确术语与边界 |
-| `exam` | `exam_answer` | 考点、标准答案点 | 分点但简洁 |
+| `exam` | `exam_answer` | 考点、标准答案点 | 要点分明，保留得分条件 |
 | `quick_review` | `quick_review` | 快速事实回顾 | 短问短答 |
-| `compare_contrast` | `compare_contrast` | 两个概念的区别 | 双方都必须出现 |
-| `process_steps` | `process_steps` | 流程、顺序 | 顺序与条件清楚 |
-| `formula_rule` | `formula_rule` | 公式、规则 | 变量与适用条件 |
-| `mistake_trap` | `mistake_trap` | 常见误区、易混点 | 指出错误与纠正 |
+| `compare_contrast` | `compare_contrast` | 易混概念 | 给出区分条件 |
+| `process_steps` | `process_steps` | 流程、顺序 | 步骤与前提清楚 |
+| `formula_rule` | `formula_rule` | 公式、规则 | 变量、单位与适用条件 |
+| `mistake_trap` | `mistake_trap` | 常见误区 | 说明错误和纠正方法 |
 
-`basic_qa` 是通用基础模板，可用于兼容或内部映射；它不会改变选定 mode 的安全要求。
+生成模板提供题答指引与检查重点。`basic_qa` 供内部通用映射。切换生成设置前，先保存想保留的候选。Agent 可按任务选概念、公式、语言或读图方法。
 
-## 模板包含的信息
+## 选择实际复习形式
 
-每个模板定义稳定 ID、双语名称/说明、适用场景、Front/Back 指引、理想形态、常见坏模式、质量优先级、Cloze 能力和兼容笔记类型提示。Prompt builder 只读取这些静态定义和用户设置，不接收 API key 或本地路径。
+- **问答**　内置 AI、手写和 Agent 都可选单向、双向或可选反向。可选反向在工作台勾 **同时生成反向卡**，再到 **编辑与来源** 逐条调整。缺少独立附加字段的双向类型只在任务内保留补充与来源。
+- **原生挖空**　请 Agent 送审，或选择 Cloze 后点 **写填空并预览**。在正文填写 `{{c1::甲}}、{{c3::乙::提示}}、{{c1::丙}}` 会生成两张卡，甲和丙同时隐藏。编号范围为 c1 到 c500。不要把挖空写入来源或补充。
+- **图文与遮挡**　看图判断可在问答题中附图。需要遮住标注时，用 Agent 或 **画遮挡框并预览**。原生遮挡限 Anki 26.9.3 已实测的未改动中英文模板。每图拖出 1–6 个互不重叠的矩形，每框一张，每次只遮当前框。
 
-## Cloze 边界
-
-当前公共 UI 不开放 `cloze_candidate`，用户无法从模式列表选择它。内部注册表仅保留不可选择的 Cloze 模板和 fail-closed 语法/字段兼容检查，用于阻止 legacy 或内部候选进入不兼容写入。插件不会自动创建或修改 Cloze 笔记类型、字段或模板；公开 Cloze 支持延期到完成真实 Anki 验收之后。
-
-## 选择建议
-
-- 不确定时用 `concept`。
-- 一段材料包含很多名词时用 `definition`。
-- 需要评分点时用 `exam`，只做快速回忆时用 `quick_review`。
-- 对比、流程、公式和误区使用对应专用模式，避免一张卡承担多个目标。
-
-无论模式如何，AI 都只生成候选卡。模式或模板变化会清除旧生成结果，用户仍需人工审核。
-
-## English summary
-
-Modes express the learning goal; templates define front/back shape and quality priorities. The registry is deterministic Python and never mutates Anki schemas. Cloze remains an internal, non-selectable, fail-closed compatibility check in v0.13.2; it is not a public card mode. Changing a mode or template invalidates stale candidates, and every result still requires review.
+当前公共 UI 不开放 `cloze_candidate` 这个内置 AI 生成模式（not a public card mode）。上面的原生 Cloze 从笔记类型进入。所有路径都要核对整批预览，再由用户在 Anki 确认。更多示例见[模板兼容表](compatibility-018.md)和[字段去向](field_mapping.md)。

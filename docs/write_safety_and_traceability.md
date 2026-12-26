@@ -1,54 +1,39 @@
-# Write Safety and Traceability
+# 写入、回读和恢复
 
-写入是独立于 AI 生成的受控动作。生成成功不代表批准，更不代表允许写入。
+## 确认前先看哪几项
 
-## 七道写入 gate
+1. 在 **问答摘要** 核对普通牌组、笔记类型、题答和出卡张数。点 **实际卡面** 核验模板。勾选只决定批量操作范围，写入针对本版本中所有保留且未跳过的条目。一条笔记可以包含多张卡。更新已有笔记时要看原值与改后内容。不要因为工具返回成功或摘录存在就跳过人工审核。
+2. 在 **编辑与来源** 调整选择、题答、依据与图片。本地暂存不改变已共享版本。点 **保存并预览** 后产生新版本。若 Agent 也改了，加载新版本后合并不同字段。相同字段冲突时，看清两种内容再选。图片、关联来源、遮挡和图注可能需要一起选择。
+3. 等待图片、挖空和公式显示完整后，在 Anki 点一次 **确认写入**、**确认更新** 或 **确认保存**。批准与本次预览的任务、版本、选择、目标、模板、卡片内容、重复情况及更新前状态绑定。任一影响结果的变化都会要求重新核对。CLI 和 MCP 没有批准接口。
 
-只有同时满足以下条件，写入才可进入最终执行：
+**新增查重** 在本机比较同一类型下的规范化题面、受控插图，遮挡还核对遮挡内容。也检查本批已选项。仅答案相同不会被当成重复。含义相近、措辞不同的题仍需人工辨别。
 
-1. 至少有一张用户明确保留的卡；
-2. blocking 卡没有进入计划写入列表；
-3. Front / Back 字段映射完整，Cloze 兼容性满足；
-4. duplicate check 已针对当前内容完成；
-5. 用户查看写入摘要并执行最终确认；
-6. 目标牌组、笔记类型和字段仍然合法；
-7. AI 生成流程已经结束，没有并行生成任务。
+**原位更新** 需要另行允许查询一个普通牌组，每批至多更新 10 条。改题时在此范围核对碰撞。若原题改名，同批新增依赖改名成功。交叉换名需拆开。更新前复查笔记、字段、标签、模板、媒体和卡片身份。字段用途冲突、卡片数量或编号将变化时会停止。未要求修改的字段保留，Anki 自身的 Unicode 规范化可能改变底层字符组合。核对详情见[兼容性表](compatibility-018.md)。
 
-任一上游内容变化都会使 duplicate preview 和 final confirmation 失效。可能重复的卡默认跳过，不能绕过重复硬 gate。
+## 历史与现在分开看
 
-## 写入前摘要
+| 回执或说明 | 含义和下一步 |
+| --- | --- |
+| 待审核 | 打开原草稿。只在本机暂存的编辑可在原用户配置恢复 |
+| 已写入、已更新 | 当时已经回读。分别计算成功笔记和实际卡数，含各笔记与卡片 ID 对应。更新已有卡不等于增加卡数。点 **在 Anki 中查看** 核对当前内容 |
+| 之后有修改、已移动牌组、已移除追踪标签、图片缺失或已变化 | 当时的成功记录保留。核对现有卡，重放原请求不会覆盖后续编辑 |
+| 之后已删除或撤销、原笔记已不存在 | 保留历史数量，不能据此判定当前还存在。不会自动补卡 |
+| 已跳过、失败 | 未选、重复或已取消的条目会跳过。失败要逐项核对，别重投已成功的内容 |
+| 待核对 | 未能确定原操作结果。按下方步骤查证，禁止盲目重投 |
+| 当前内容未核实、目标或模板已变化 | 可能仍有成功的历史回执。请回原学习库，在浏览器里核对现在的结果 |
 
-摘要应显示：计划写入数量、跳过重复数量、质量提醒数量、不能写入数量、目标牌组、笔记类型、字段映射、Tags 和安全来源标签。普通 UI 不显示完整本地路径、raw note IDs、内部对象名或 traceback。
+回执只涉及本机。当前变动可能不止一项，按每条对应的卡片、字段和媒体核对。逐项提交允许部分成功。插件无法证明其他设备已同步。
 
-字段映射只选择已有字段。AnkiForge AI 不自动新增字段、修改笔记类型或重构牌组。
+## 窗口关闭、断线或重启
 
-Front、Back 和 Source 在审核/session/写入命令中保持纯文本，只在 writer 赋值边界统一换行、转义 HTML 一次并把换行转换为 `<br>`。重复检查把候选纯文本与已有 Anki HTML 都转换到同一 canonical plain-text key，因此 escaped 特殊字符和 `<br>` 不会造成漏判，也不会把已渲染字段再次送入 writer。高级 HTML/Markdown 渲染延期。
+打开原用户配置的 **草稿与 Agent → 最近任务**，或让 Agent 重连，重新核对学习库并用原任务编号查询状态。已有笔记的详细内容需要重新允许对应牌组。原样提交同一请求会返回原进度。想改草稿请使用当前版本，别把新内容塞进原始请求。
 
-## 写入后报告
+写入前逐项记录意图。新增和更新会加独立的 `ankiforge::…` 追踪标签。成功回读后按学习库、笔记编号和卡片编号定位，新回执还记录笔记身份及内容摘要。移除标签不会删除已有回执。若在保存回执前中断，需通过唯一标记和实际字段、卡片、媒体等核对。其他证据也丢失时，无法保证恰好一次执行。
 
-报告记录 written、skipped duplicate 和 failed 数量，以及牌组、笔记类型、Tags、来源标签、时间和 batch ID。内部 note IDs 仅用于当前窗口的批次记录，不在普通 UI 中展示。
+结果不明时请在 **逐项结果与来源** 核对该条，按给出的标记或已知笔记编号定位。外部 Agent 可读取 `status` 的 `search` 或该项的 `reconcile_query`。不要改编号再投，也不要先清除记录。写入时若只完成部分操作，先保留已成功部分和核对证据。
 
-失败必须逐项汇总，不能把部分成功误报为全部成功。报告不等于可以安全删除写入结果。
+## 撤销与清理
 
-## Source labels and tags
+刚写完就发现错误时，检查 Anki 原生撤销菜单。仅当对应操作仍是 **AnkiForge · 保存笔记** 且你愿意撤销整批时再执行。插件在长批次中分段合并到同一个撤销项。若提示未能合并，先逐项核对。后续操作、重启和同步可能影响可撤销范围。没有按牌组或标签一键删除历史卡片的功能。
 
-来源字段只使用短标签，例如 `Pasted text`、`Markdown import`、`TXT import` 或 `Imported from DOCX`，不写完整路径。Tags 经过规范化、长度限制和安全字符处理，只添加到本次确认创建的 notes。
-
-建议标签包括：
-
-- `ankiforge`
-- `ankiforge-ai`
-- `mode-{card_mode}`
-- `source-{source_type}`
-
-## Last write and Undo
-
-当前窗口可以在内存中记录 batch ID、时间、内部 note IDs、目标、Tags、来源和计数；普通 UI 只显示类似“上次写入：3 张到 Test Deck”的摘要。关闭窗口后不保留该会话记录。
-
-**Full undo deferred.** 当前不提供自动删除按钮。安全 Undo 必须证明只针对本批次、逐条确认卡片未被后续编辑、二次确认并报告部分失败；绝不能按 tag 或 deck 批量删除历史卡。达到这些条件前，用户应使用 Anki 自身操作并先在测试牌组验收。
-
-写入仍在现有 Anki collection 约束内执行；PR25 不把 collection mutation 放进普通 Python 后台线程。AI 生成已后台化，但它使用 `uses_collection=False`，两条线程边界不能混为一谈。
-
-## English summary
-
-Writing requires kept cards, no blocking entries, complete field mapping, a current duplicate check, a valid target, a finished generation task, and final confirmation. Front, Back, and Source are rendered once as escaped plain-text Anki HTML; duplicate checking canonicalizes existing HTML and candidate text through the same rules. Collection mutation is not moved to an ordinary worker thread. The add-on creates only confirmed new notes and does not automatically modify or delete existing notes/cards, decks, note types, or fields. Full Undo and advanced HTML/Markdown rendering remain deferred.
+图像使用内容摘要命名。原位换图不会覆盖其他卡使用的旧文件。取消、替换或失败后如有未引用的媒体，先在 Anki 用检查媒体功能核对，再按需处理。**清除记录正文** 只清本地任务正文，保留防重编号。它不会撤销笔记或删除媒体，可能使仅在任务中保存的图注、来源和编辑依据丢失。先备份，见[数据保存位置](ai_settings_and_privacy.md)。

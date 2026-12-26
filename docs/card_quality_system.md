@@ -1,46 +1,26 @@
-# Card Quality System
+# 怎样看制卡质量提示
 
-AnkiForge AI evaluates candidate cards locally before they enter the write flow. The engine is deterministic Python: it does not call AI, access the network, read the Anki collection, or modify the candidate.
+**初检没有提示，仍需对照原件核实答案。** 本地规则只提示部分常见问题。质量提示不能保证事实正确或学习效果，用户对最终卡片负责。检查本身不会额外调用模型，也不会自动改写卡片。
 
-质量提示是辅助检查，不是事实验证器，也不能保证学习效果。用户必须阅读材料和卡片，并对最终卡片负责。
+## 工作台初检
 
-## 用户看到什么
+| 状态 | 建议操作 |
+|---|---|
+| `ready` | 目前规则未发现问题，继续核对题答 |
+| `review` | 按提示检查后编辑或保留。注意题面泄题、答案冗长、一题多问、重复及缺少条件 |
+| `blocked` | 如问答题面或答案为空，先补齐或丢弃。保存草稿时这类候选默认不选 |
 
-主界面只显示短状态和可执行建议：
+编辑、复制和还原会重新评估候选。模式也影响检查重点，比如对比题是否有区分条件、流程题是否写清顺序、公式题是否遗漏前提。相似题会给出配对线索，实际查重见[来源与查重](card_quality_and_source_evidence.md)。
 
-- **可用：** 没有发现当前规则能够识别的问题。
-- **建议检查：** 可以继续审核和保留，但应检查提示。
-- **不能写入：** 正面/背面为空、Cloze 不兼容等硬问题必须先修正或丢弃。
+## 草稿审核看四项
 
-内部 `rule_id`、raw score、debug severity 和对象名不在普通 UI 中展示。内部标识用于确定性测试和 benchmark，而不是给卡片贴“正确率”标签。
+- **来源**　确认摘录能支持答案。若标为待核实，回到原文查上下文。图证要看原图及具体位置。
+- **题面**　遮住答案，单独读题。把“它”“上述”等改成对象名称或场景，检查正反两个方向是否泄题。
+- **目标**　想练辨析时，试问在具体情境中如何判断。外语表达要说明对象和语气，读图题要让原图随卡出现。
+- **事实**　检查否定、主客体、适用条件、数量和单位。部分短句可以比较带单位的读数或明确的别名。图注只比较文字，像素、计算过程和跨段推论仍要自己核实。
 
-## 检查范围
+## 规则漏掉过什么
 
-规则覆盖以下常见问题：
+在 0.18 版局部语义检查的 15 对开发题中，事实提醒正确区分了 11 对。换到独立追加的 12 对，正确区分 **0 对**。其中一题的正确和错误版本都触发同一条条件提醒，其余 11 对都没有事实提醒。改写否定、跨句归纳等尤其容易漏掉。这些结果只反映该批样例和指定提醒。
 
-- 正面或背面为空；
-- 问题过泛、不像问题，或定义卡缺少明确术语；
-- 答案过长、引言冗余、项目符号过多，或与当前模式不匹配；
-- 一张卡含多个问题或多个知识点；
-- “根据材料可知”等套话、Prompt 残留或 Markdown 残留；
-- 问题泄露答案；
-- 同一批候选卡可能重复；
-- 短材料生成过多卡；
-- 对比卡缺少双方、流程卡缺少顺序、公式卡缺少条件、考试卡过于空泛；
-- Cloze 语法无效，或当前笔记类型不支持 Cloze。
-
-每条规则拥有稳定内部 ID、severity、blocking 标记、score delta、双语短消息和建议。评估结果使用不可变数据；safe representation 不包含学习材料或卡片正文。
-
-## 编辑后的行为
-
-编辑、复制或还原候选卡后会重新评估。因为卡片内容已变化，旧的 duplicate preview、写入摘要和最终确认都会失效，必须重新检查。blocking 卡不能保留或写入；warning 卡可以由用户明确保留。
-
-## Local benchmark
-
-本地 benchmark 对多学科合成 fixtures 和 mock cards 运行同一套引擎，汇总 pass、warning、blocking 和 score distribution。它不调用 Provider，也不宣称测量事实正确率；用途是发现 prompt、parser 或质量规则的回归。
-
-Fixtures 不得包含真实 API key、用户 Anki 数据、私人材料或本地路径。贡献方法见 [CONTRIBUTING.md](../CONTRIBUTING.md)。
-
-## English summary
-
-The quality engine is local, deterministic, and assistive. Normal UI shows short actions rather than rule IDs or raw scores. Blocking findings prevent a card from being kept or written; warnings remain reviewable. Editing re-runs evaluation and invalidates stale duplicate/write previews. Quality feedback cannot guarantee correctness—the user remains responsible for every final card.
+材料允许交给现有 Agent 时，可以请它复核全文，例如“逐条引用支持答案的原句，列出缺失条件和不能确定的地方，先不要改稿。”同一批样例上的后续离线复核曾区分 12 对，但使用同系列模型，且在结果揭晓后安排。不能据此估计实际准确率。插件不会自动发送材料做这项复核。

@@ -5,6 +5,8 @@ DOES NOT WRITE TO ANKI.
 SENDS PROVIDED TEXT TO THE CONFIGURED PROVIDER.
 """
 
+from __future__ import annotations
+
 import argparse
 import hashlib
 import os

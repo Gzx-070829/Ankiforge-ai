@@ -1,0 +1,8 @@
+time_ms,condition_A_mean_uV,condition_A_SD_uV,condition_B_mean_uV,condition_B_SD_uV
+-100,-1,0.5,1,0.6
+0,0,0.6,2,0.7
+100,2,0.7,4,0.6
+200,6,1.2,2,0.8
+300,2,0.8,5,1
+400,-2,1,4,0.7
+500,0,0.7,2,0.5

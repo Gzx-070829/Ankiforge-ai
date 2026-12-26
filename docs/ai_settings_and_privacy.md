@@ -1,35 +1,40 @@
-# AI Settings and Privacy / AI 设置与隐私
+# AI 设置与隐私
 
-AI 设置位于 Header 的独立 Modal，不占用 Create → Review → Write 主流程。
+## 哪些内容会离开本机
 
-## 会话设置
+**学习任务。** 首页输入在本机自动保存，添加材料默认保存提取的文字和图片。选“仅引用原文件”时需保留原件，任务仍保存本机路径、章节标题、版本、计划和摘录。在 Anki 点“交给已有 Agent”时开放所选章节、图、目标、档案要求和计划。由 Agent 建立的项目可在本次连接内按范围继续。最长 30 分钟，可提前停止共享。交给模型服务的内容取决于所用客户端与授权。原图可能包含框外内容。
 
-Modal 包含 Provider、Model 和密码模式 API key 输入。选择 OpenAI-compatible 时才显示 Base URL 和 Timeout。点击“保存本次设置”只更新当前窗口内存；关闭窗口或重启 Anki 后不保留。
+批量修订只允许这条请求改指定条目的题面和核心答案。重发同一条指令不延长有效期。替换、撤回、保存或断开后，原指令不能取回下一次的勾选内容。原卡反馈需要先开放查询牌组，提供选中笔记和可用摘录，两类请求最长 10 分钟。它们不缩减连接原有的工具权限。请保护已有草稿编号、剪贴板和 Agent 历史。
 
-API key 不应写入 config、日志、文档、tests snapshot、Anki 字段或 `.ankiaddon`。主屏只显示“AI 未配置”或类似“DeepSeek · 已配置”的状态，不显示 key。
+**工作台生成。** 在“AI 设置”中选择服务和模型。OpenAI-compatible 可指定 Base URL 与超时。导入材料、选择示例或保存设置不会触发模型请求。点生成或重试后，所选服务会收到处理所需的材料、提示和设置。文档模式可能多次调用。勾选“附上个人偏好文字”时，已掌握内容、难点、图文或语言偏好等文字会附在本次请求中。重试时要重新选择。生成时仍会把结构化选项发给服务。手写、画框和预览无需模型服务。关闭窗口会忽略迟到的结果，已发出的请求仍可能完成并计费。
 
-官方 DeepSeek/OpenAI HTTPS host 可直接使用。自定义公网 HTTPS、HTTP、本机和私网地址会要求本次会话显式确认；已知 metadata、内嵌账号密码、query/fragment 和无效地址会被拒绝。HTTP 警告会明确材料和 API key 可能明文传输；所有警告只显示 scheme、host 和 port。此分类本身不做 DNS 查询，但真正发起已确认请求时仍会使用系统 DNS/proxy/network stack；它不承诺完整 SSRF 防护，并保留用户主动使用可信本地 Provider 的能力。认证请求不会自动跟随 redirect。
+API key 和自定义地址仅供当前工作台使用。受信官方 HTTPS 地址之外的自定义、本机、私网或 HTTP 地址可能需要本次会话确认。HTTP 可能明文发送材料和密钥。插件拒绝带凭据、查询参数或片段等无效地址，认证请求不会自动跟随重定向。这些检查不能替代对服务方、网络和代理的判断。
 
-## 何时会联网
+**外部 Agent。** 草稿提交与查询通过本机回环地址，不需要另一个模型密钥。将资料交给 Agent 时，其客户端、模型服务、聊天历史和工具日志可能已经处理或保存这些内容。连接期间，同一系统用户下能读取连接文件的程序可获取可用目标和个人偏好，按已知编号读取任务及摘录，或提交、修订草稿。查询笔记还需允许一个普通牌组。允许后可分页反复读取命中项的题答、补充和修订标识，每页至多 10 条。原位修改草稿还可包含摘录和图片说明。仅保存在其他任务里的双向卡说明不会随查询带出。请仅在需要时开启，用完点击断开。关闭任务列表窗口不会断开。
 
-安装、打开插件、导入文件、加载示例、编辑卡片、本地 quality 检查、benchmark，以及保存/确认 AI Settings 都不会调用 Provider。只有用户主动点击 Generate 后，当前材料、模板指引和生成设置才会发送到配置的 endpoint。
+**Anki 同步。** 确认写入后，笔记包含题答、模板支持的摘录和位置以及追踪标签，附图进入 Anki 媒体目录。若启用 Anki 同步或其他备份，它们可能被复制到其他设备。请避免在字段和偏好中填写密钥、路径或无关个人信息。
 
-单次生成材料上限为 50,000 字符；UI 和生成内核都会检查，超限时不截断、不启动后台任务、不调用 Provider。AI 请求在 Anki 后台任务机制中执行，不访问 collection；关闭或修改上游内容后，晚到的旧结果会被忽略。当前没有自动 retry 或真正的网络请求 cancel。
+**Agent 复核的临时原件权限。** 点击“请 Agent 复核”不会自行调用模型。复核请求的复制文本含任务编号、版本和说明。摘录和已知任务随本机连接可读。整份工作台文本与已选卡片的整张随卡图默认不通过复核工具开放。勾选并确认后，本机同一系统用户下能使用该连接的程序均可能取得这些内容，包括未摘录段落或标记框外的像素。原件只限当前任务和版本，最长 10 分钟。可在“管理复核授权”收回。换版、关闭审核、断开连接、变更牌组读取范围或更换配置也会失效。已经被其他程序读取的内容不能追回。关闭工作台不等于关闭审核窗。
 
-AnkiForge AI 不自动监听剪贴板，不扫描目录或 Obsidian vault，也不引入后台 Provider 调用。
+**复核记录。** 待对照简答、本版判断、证据说明、建议、未覆盖处与内容版本可能保存在同一任务数据库。全文授权在内存中，工具不会为此把整份材料加入任务表。但若材料本身出现在摘录、题答、理由、建议或 Agent 历史中，这些位置仍可能包含原句。复核记录本身不作为学习字段写入笔记。清理本地任务不会删除已经写入的 Anki 笔记、服务端留存或聊天记录。
 
-## Provider privacy
+## 本地保存与删除
 
-Provider 可能根据自己的条款处理或保留材料、请求元数据和输出。发送敏感学习材料前，请阅读所选 Provider 的隐私政策，并使用你信任的 endpoint。AnkiForge AI 的本地控制无法替第三方 Provider、操作系统或其他插件承诺其数据处理方式。
+| 位置 | 内容 | 如何清理 |
+| --- | --- | --- |
+| 手写或内置生成的会话内存 | 模型密钥、自定义地址、此入口导入的材料及尚未保存的候选编辑 | 关闭工作台，重新打开需再输入密钥。 |
+| 学习任务，位于下方同一 SQLite 文件 | 未送审的输入、编辑、资料提取副本或引用、计划、范围、批次、偏好、方法和反馈 | 首页“清空输入”，项目“更多 → 清理任务材料”，偏好与方法单独停用或清除。审核记录另管。 |
+| 插件目录 `user_files/preferences.json`、`user_files/window_state.json` | 语言、服务与模型名称、生成选项和窗口状态 | 完全退出 Anki 后删除对应设置文件可恢复默认值。 |
+| 当前 Anki 用户配置目录 `ankiforge-review.sqlite3` | 任务编号、版本、目标、正文、摘录、位置、附图、图注、矩形、审核暂存编辑、更新前字段、选择与回执，以及“草稿与 Agent”中的文字偏好 | 草稿先取消，再打开已结束的任务，点“清除记录正文”。个人偏好另点“清除长期偏好”。 |
+| 同目录 `ankiforge-review.sqlite3.lock` | 协调本机任务操作的锁 | 无需手动删除。 |
+| 系统主目录 `~/.ankiforge/link.json` 和 `link.json.lock` | 本机端口和临时连接凭证，以及协调连接文件更新的锁 | 断开会关闭服务并尝试移除匹配的连接文件。锁文件可能保留。不要分享这些文件。 |
 
-## 安全使用建议
+手写与内置生成要先 **保存草稿并预览** 才能恢复该批次。在审核窗口修改后可暂存于本机。要更新正式草稿并让 Agent 可见，须点 **保存并预览**。审核记录用原文定位摘录，摘录和卡片可能包含全部短材料，图片也随草稿保存。学习任务的资料另行保留。任务库未提供独立加密，请保护本机账户及备份。
 
-- 不要把 API key 粘贴到 issue、截图、日志或卡片字段。
-- 不要使用从陌生人处获得的 Base URL。
-- 发现泄露后立即 rotate/revoke key。
-- Provider 失败时只分享脱敏错误类型，不分享完整请求/响应。
-- 关闭窗口后重新打开，确认 AI 状态恢复为未配置。
+清除正文会保留已使用的编号，防止误重放。已加入 Anki 的笔记和媒体、系统备份、Agent 对话和第三方服务记录需分别管理。清理本机任务不保证擦除所有副本。
 
-## English summary
+清除历史正文会一并移除该任务保存的结构信息。缺少能核对的回执时，复杂格式和带图的旧笔记可能只能在 Anki 浏览器中编辑。请先核对重要来源。需要彻底重置本机记录、了解连接文件或配置可选的 MCP 图片目录时，请查看[完整隐私说明](../PRIVACY.md)和[本机连接指南](mcp.md)。
 
-Provider, model, and API key live in a session dialog. Saving updates memory only; the key is session-only and is not intentionally written to config, logs, docs, snapshots, Anki, or the package. Exact official HTTPS endpoints are allowed; custom/local/private/HTTP endpoints require per-session confirmation, while clearly invalid or known metadata endpoints are denied. This is risk classification, not complete SSRF protection. Network activity begins only after the user clicks Generate, and material over 50,000 characters is rejected before the request. Never share credentials or complete provider payloads in public reports.
+## 反馈问题
+
+只分享脱敏的错误类型和版本。不要附上连接文件、任务数据库、学习库、完整提示、接口请求或带有密钥的截图。密钥泄露时立即在服务方撤销或轮换。连接文件泄露时先断开连接并检查本机账户权限。

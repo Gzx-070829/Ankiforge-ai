@@ -1,29 +1,23 @@
-# Field Mapping / 字段映射
+# 牌组、笔记类型与字段
 
-字段映射决定候选卡写入已有笔记类型的哪个字段。AnkiForge AI 只读取用户选择的笔记类型字段并提供建议，不自动创建、重命名或删除字段，也不修改 note type。
+0.19.0 使用已有普通牌组。工作台可选 **自动选择问答模板**，Agent 也可读取可用目标。请在 **整批预览** 核对实际牌组、笔记类型和卡数。插件按模板结构识别字段，无需手工映射。字段名可以本地化，兼容性还取决于模板内容、生成条件和样式。
 
-## 自动建议
+## 补充和来源存在哪里
 
-规范化匹配顺序包括：
+| 笔记类型 | 字段和复习显示 |
+|---|---|
+| 单向问答 Basic | 第一字段放题面和可选图片，第二字段放答案。只有两字段时，补充、图注和来源附在答案后 |
+| 带附加字段的问答 | 只有一个可识别的附加字段时合并存放。有 `Extra` 和 `Source` 时，补充与图注放前者，来源放后者 |
+| 双向或可选反向 | 两个主字段分别可能成为题面。缺少独立附加字段时，补充、图注和来源只留在任务内，即使本次关闭反向也一样 |
+| 原生 Cloze | 第一字段保存含挖空编号的正文，背面补充可空。来源随答案侧显示，避免在来源或补充中再写挖空标记 |
+| 原生图片遮挡 | 使用原生遮挡、图片、标题等字段。题面用作提示，答案和依据放在答案侧。只支持 Anki 26.9.3 已实测的原版中英文模板 |
 
-- Front：`Front`、`Question`、`正面`、`问题`
-- Back：`Back`、`Answer`、`背面`、`答案`
-- Source（可选）：`Source`、`来源`
+**想在清除任务记录后仍保留依据**，请先在 Anki 浏览器检查实际笔记字段。若双向类型有附加字段，还要确认两个方向的答案侧都能看到它。
 
-Front 和 Back 必须存在且不能映射到同一字段。Source 是可选项；没有 Source 字段不会阻止普通 Basic 写入。无法可靠判断时，插件应让用户选择，而不是猜测。
+## 找不到合适的类型
 
-## Cloze compatibility
+打开 **草稿与 Agent → 连接与模板** 查看不兼容原因。需要单向问答时，可点 **创建独立的 AnkiForge Basic…**。确认后在当前学习库新增一个带 Front、Back、Extra、Source 的类型，遇到同名类型会停止。已有笔记不会自动迁移。复杂交互、音频、脚本或外部资源请留在 Anki 原生编辑器中处理。
 
-Cloze 候选必须匹配兼容的笔记类型和正文目标字段。普通 Basic note type 不能因为候选卡使用 Cloze 就被自动修改。不兼容时写入 gate 必须阻止该卡，并显示短提示。
+## 更新已有笔记
 
-## Mapping completeness
-
-每次更换牌组、笔记类型、字段、候选内容或模式后都应重新检查 mapping。映射不完整时不能创建 write preview；旧 duplicate preview 和 final confirmation 也不能沿用。
-
-## 人工验收
-
-至少测试 Basic 的 Front/Back、中文“正面/背面/来源”、没有 Source 的笔记类型、不完整 mapping，以及 Cloze 与非 Cloze 目标。验收前后确认字段列表和 note type 结构没有变化。
-
-## English summary
-
-Field mapping suggests existing Front/Question/正面/问题, Back/Answer/背面/答案, and optional Source/来源 fields. Front and Back are required and distinct. The add-on never adds fields or mutates a note type. Cloze candidates remain blocked unless the selected target is compatible.
+在 **连接与模板** 临时允许 Agent 查询一个普通牌组，按关键词核对命中项。只有可编辑的结果可以原位更新，保留原类型和卡片。不能借更新切换反向开关、增减挖空编号或修改已有遮挡。若笔记、媒体、标签或模板已有变化，先重新查询核对差异。详细示例见[操作指南](getting_started.md)和[模板兼容表](compatibility-018.md)。

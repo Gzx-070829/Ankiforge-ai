@@ -1,0 +1,37 @@
+{
+  "keep": [
+    "p < α，且 n > 30",
+    "x < y 和 z > 0",
+    "p < α；并且 n > 30",
+    "p < α, and n > 30",
+    "均值 < 中位数，且 样本量 > 30",
+    "α₁ < β₂ 且 γ² > −1.5",
+    "x_1 < y_2 与 z^2 > -5",
+    "x < y；或 z > 0",
+    "x < y，y > z",
+    "a < b 或 c > 0\nu < v, z > 3",
+    "x ≤ y 且 z ≥ 0",
+    "均值 < μ 且 n ≥ 12",
+    "第一组小于 0，第二组大于 0。",
+    "保留 95% 的数据"
+  ],
+  "reject": [
+    "α<β 且 γ>0",
+    "p <α，且 n > 30",
+    "x < median 且 n > 30",
+    "p < α，且 n > 30 <b>注释</b>",
+    "x < y 和 z > 0 [sound:test.mp3]",
+    "x < y 和 z > 0 https://test.invalid",
+    "x < y 和 z > 0 ［ｓｏｕｎｄ：演示］",
+    "x < y 和 z > 0 < img src=x >",
+    "file:/tmp/test",
+    "%253Cimg%2520src=x%253E",
+    "&lt;script&gt;",
+    "样例 password=example123",
+    "样例 token=example123",
+    "说明 ![图](x)",
+    "x < y 和 z > 0 < span i='x < y 和 z > 0' >",
+    "\\href{sample}{text}",
+    "有\u200b隐藏字符"
+  ]
+}

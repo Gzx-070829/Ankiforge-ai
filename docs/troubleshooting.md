@@ -1,44 +1,41 @@
-# Troubleshooting / 常见问题与排错
+# 常见问题与排错
 
-## 找不到插件
+## 工具菜单没有“草稿与 Agent”
 
-这是 Anki 插件，不是共享牌组。在 Anki Desktop 中选择 **工具 → 插件 → 获取插件**，输入 `1227582295`，安装后重启。不要在 Shared Decks 搜索。
+确认在 Anki 桌面端打开了用户配置，已按[安装步骤](installation_ankiweb.md)更新原插件 1227582295 至 0.26.1 并完整重启。检查插件是否被禁用或存在旧副本。不要在共享牌组中搜索。
 
-## 启动时提示插件加载失败
+## Agent 无法连接
 
-先确认插件版本为 `0.14.1` 或更高。v0.14.1 修复了安装目录使用 Anki 分配名称时的内部导入问题。如果调试信息包含 `ModuleNotFoundError: No module named 'ankiforge_ai'`，说明仍在运行旧的 v0.14.0 包；重新安装已验证的 v0.14.1 包并完整重启 Anki。若错误不同，请复制完整 traceback 并脱敏后反馈，不要包含 API key、私人材料或 collection 数据。
+1. 在原用户配置打开 **工具 → AnkiForge AI · 草稿与 Agent**。按钮显示“启用本机 Agent 连接”时先点击启用。切换用户配置或关闭学习库后需重新连接。
+2. 检查 Agent 与 Anki 是否在同一台电脑、同一系统账户下。远程容器通常无法直接访问本机连接文件。请勿将连接令牌上传或开放公网端口。
+3. 在解压后的五个技能文件夹旁，用 Python 3.9+ 运行 `python ankiforge/scripts/forge.py doctor`。MCP 另按[配置指南](mcp.md)在独立环境运行 `--doctor`。不要公开 `capabilities` 的输出。
+4. 超时、繁忙或断线时，先用原任务编号查状态。刚才的请求可能仍在处理。
 
-## “AI 未配置”或无法生成
+## “AI 未配置”或服务调用失败
 
-打开 AI 设置，检查 Provider、Model 和 API key 是否已填写。本次设置不会跨窗口保存。OpenAI-compatible 还需确认 Base URL。插件不会为了测试配置而自动调用 Provider；只有点击生成才联网。
+只有工作台独立生成需要模型服务。重新打开工作台要再次输入密钥。检查模型权限、端点、额度和网络。401/403 常与认证或权限有关，404 需核对地址或模型，429 需检查频率或额度。避免重复发起可能收费的请求。
 
-## Provider 调用失败
+## 文件导入失败或摘录不匹配
 
-先看短状态：401/403 通常表示凭证或权限，404 表示 model/endpoint，408/timeout 表示超时，429 表示频率/额度，500/502/503 表示 Provider 暂时不可用。自定义、本机、私网或 HTTP endpoint 需要本次会话确认；改变 scheme、host 或 port 后需重新确认。不要把 key、Authorization header、完整请求/响应或私人材料发到 issue。若怀疑泄露，先 rotate key。
+检查文件大小、编码和完整性。复杂 Office 内容、图片和外部对象可能无法提取。默认不解析 PDF，可复制正文，或在“支持能力”中为本次会话启用已安装的本地后端。不要把文件路径当成来源文本。
 
-超过 50,000 字符的材料会在请求前被拒绝。请按完整知识段落拆分；插件不会静默截断，也不会自动 retry。
+工作台会尝试绑定导入文档的段落。未能定位时，补充每段 1–360 字的连续原文，跨段可加多条。图片本身就是证据时用图证。外部 Agent 需要提供与提交原文一致的摘录。无法核对时先跳过本张。
 
-## 文件无法导入
+## 无法确认写入
 
-- v0.14.1 原生格式：检查文件大小、编码和安全限制；损坏 Office/EPUB、恶意 archive、DOCTYPE/ENTITY、二进制伪装文本会被拒绝。
-- DOCX/PPTX/XLSX：核对提取是否遗漏图片、复杂样式或外部对象；公式从不执行，隐藏 sheet 默认跳过。
-- PDF：Core 当前不解析，请复制可选文本，或在“支持能力”中为本次窗口明确选择已安装的 Docling / MarkItDown 本地 backend。
-- 可选 backend：不会自动安装、下载、上传或保存选择；缺失/失败时队列会给出安全原因和下一步。Pandoc 必须手动选择本机 `pandoc`/`pandoc.exe`。
+- 确认使用普通牌组和[兼容类型](compatibility-018.md)。支持常见样式、双向、原生挖空和限定的原生遮挡。筛选牌组或脚本模板不适用。缺少可用问答模板时，可在“连接与模板”确认创建独立问答类型。
+- 在“编辑与来源”选择要写入的条目，保存后回到预览。全部重复、未保存或预览加载失败时不能确认。检查不支持的公式命令及图片格式。
+- 出现版本冲突时，加载新预览。不同字段自动合并，同一处冲突按提示保留其中一个版本再保存。如果目标已改变，旧预览只能查阅。
+- 若未看到任务，确认使用的是原用户配置，点“刷新”。学习任务先在首页找本机输入与最近任务。手写或内置生成尚未保存的候选无法恢复。勾选指令失效时，在当前批次重新准备指令，勿复用旧版本。
 
-## 卡片不能保留或写入
+## 数量不一致、部分成功或待核对
 
-检查 blocking 提示、字段映射、Cloze 兼容性、是否存在 kept cards、duplicate check 是否为 current、目标是否有效，以及最终确认是否已完成。编辑卡片后旧的查重和写入预览会失效，这是安全设计。
+逐项查看选中状态、重复和实际卡片数。点击 **在 Anki 中查看** 可定位已核实结果。状态不明时，先在浏览器按题面和牌组核对。已有回执时，后续修改、移动、删除或标记移除会单独显示。未取得可靠回执前若其他证据也缺失，就需要人工核对。不要换编号重投整批。详见[中断恢复](write_safety_and_traceability.md)。
 
-## 写入数量与预期不同
+## 已有笔记搜不到或不能改
 
-查看写入报告中的 written、skipped duplicate、warning/blocking 和 failed 数量。可能重复的卡默认跳过。普通 UI 不显示 raw note IDs；如发生部分失败，不要重复点击写入，先检查 Anki Browser 和最后写入摘要。
+先允许查询目标普通牌组，使用笔记里实际出现的短关键词，检查是否还有下一页。跨牌组、筛选中、复杂格式、字段用途变化及已有原生遮挡请在 Anki 浏览器里改。升级自 0.17 的笔记先重开一次原任务。已清除正文的图文笔记可能失去自动识别所需的记录。
 
-## 如何提交安全的 bug report
+## 怎样安全反馈
 
-提供 Anki version、add-on version、operating system、material type、Provider 名称、复现步骤、预期/实际结果和脱敏截图。不要提供 API key、私人学习材料、完整本地路径、collection 文件、note IDs、cookie、token 或 provider body。
-
-涉及凭证泄露、无确认写入、Anki 数据修改或不必要文件访问时，请按 [SECURITY.md](../SECURITY.md) 私下报告。
-
-## English summary
-
-Confirm installation through Get Add-ons and use v0.14.1 or newer if startup reports `No module named 'ankiforge_ai'`. Configure the current AI session, and remember that editing invalidates duplicate/write previews. PDF is not parsed. Public reports should include versions, OS, material type, provider name, steps, and redacted screenshots—never API keys, private material, collection data, full paths, or raw provider payloads.
+提供操作系统、Anki 和插件版本、材料类型、服务名称、复现步骤及脱敏截图。请勿提供 API key、令牌、完整路径、原文、数据库或完整响应。涉及无确认写入、凭证泄露或不必要的文件访问时，请按 [SECURITY.md](../SECURITY.md) 私下报告。

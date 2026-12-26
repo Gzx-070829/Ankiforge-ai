@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>离线试答 · AnkiForge AI</title>
+<style>
+:root {
+  color-scheme:light;
+  --paper:#faf8f1; --field:#fffefa; --ink:#1b3033; --sub:#4c6060; --line:#cfdbd5;
+  --edge:#869690; --green:#006959; --on-green:#fff; --tint:#e3f0e8; --focus:#ba4a16;
+}
+:root[data-color="dark"] {
+  color-scheme:dark;
+  --paper:#152326; --field:#1d3032; --ink:#f7f5ed; --sub:#bccdca; --line:#405654;
+  --edge:#829a97; --green:#8ddac4; --on-green:#062c29; --tint:#213f3c; --focus:#ffab74;
+}
+* { box-sizing:border-box }
+body {
+  margin:0; background:var(--paper); color:var(--ink);
+  font:17px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei UI",sans-serif;
+}
+p,h1,h2,blockquote { margin:0 }
+button,textarea,summary { color:inherit; font:inherit }
+button,summary {
+  cursor:pointer; border:none; background:none; min-height:46px; padding:8px 12px;
+  border-radius:10px; touch-action:manipulation; font-weight:600;
+}
+button:hover,summary:hover { background:var(--tint) }
+.primary { color:var(--on-green); background:var(--green); padding:12px 28px }
+.primary:hover { background:var(--green); filter:brightness(1.12) }
+:focus-visible { outline:3px solid var(--focus); outline-offset:3px }
+[hidden] { display:none !important }
+.row { display:flex; align-items:center; justify-content:space-between; gap:12px }
+main { max-width:1080px; width:90%; margin:clamp(14px,6vh,60px) auto 22px }
+.brand { display:flex; align-items:center; gap:10px; font-size:20px; letter-spacing:-.4px }
+.brand svg { width:32px; color:var(--green) }
+.cover { position:relative; margin:clamp(12px,3vh,28px) 0 30px }
+.cover img {
+  display:block; width:100%; height:clamp(180px,24vw,268px);
+  object-fit:cover; object-position:78% center; border-radius:16px;
+}
+.title { position:absolute; left:6%; top:50%; transform:translateY(-50%); color:white; letter-spacing:2px }
+h1 { font:600 clamp(34px,4vw,46px)/1.45 Georgia,"Songti SC",SimSun,serif; margin-top:5px }
+.intro { padding:0 4px; gap:22px }
+.intro strong { font-size:22px; font-weight:600 }
+.intro p { color:var(--sub); margin-top:5px }
+#preview { white-space:nowrap; font-size:19px }
+#preview span { margin-left:1em }
+.keys { margin:24px 4px 0; padding-top:12px; border-top:1px solid var(--line); color:var(--sub) }
+.keys summary { margin-left:-10px; width:fit-content }
+dialog {
+  border:0; padding:0; color:inherit; background:var(--paper);
+  width:min(760px,100%); height:min(592px,100%); height:min(592px,100dvh);
+  max-width:none; max-height:none; overflow:hidden;
+  --pad:clamp(16px,4vw,32px);
+}
+dialog::backdrop { background:var(--paper) }
+dialog[open] { display:flex; flex-direction:column }
+header.row { padding:8px var(--pad); border-bottom:1px solid var(--line); gap:8px }
+#close { margin-right:-10px }
+#position,.math { font-variant-numeric:tabular-nums }
+#position { color:var(--sub); white-space:nowrap }
+#method { flex:1; font-weight:600; color:var(--green) }
+#body {
+  min-height:0; flex:1; overflow-y:auto; overflow-wrap:anywhere; overscroll-behavior:contain;
+  padding:clamp(16px,3.5vh,32px) var(--pad) 18px;
+}
+h2 { font-weight:600; font-size:clamp(22px,3.3vw,28px); line-height:1.42; text-wrap:balance }
+h2:focus { outline:none }
+h2:focus-visible { box-shadow:-7px 0 var(--paper),-10px 0 var(--focus) }
+.math { white-space:nowrap }
+#values { margin:20px 0 10px; font-size:20px }
+#values div { display:grid; grid-template-columns:repeat(4,1fr); gap:3px 8px }
+#values div + div { margin-top:9px }
+#values span,#pairs span { white-space:nowrap }
+#cue { margin:14px 0; font-size:19px; text-wrap:balance }
+textarea {
+  display:block; border:1px solid var(--edge); background:var(--field); border-radius:12px;
+  padding:12px 15px; width:100%; resize:vertical; min-height:74px; font-size:18px;
+}
+textarea::placeholder { color:var(--sub); opacity:1 }
+#pairs { display:flex; flex-wrap:wrap; gap:6px 32px; margin:20px 0 12px; font-size:20px }
+#sum { color:var(--green); font-weight:600; font-size:24px; margin:10px 0 }
+#key { font-size:18px }
+#trial { margin:18px 0; border-left:3px solid var(--edge); padding-left:14px }
+#mine,#working { white-space:pre-wrap }
+#trial strong,#values+p,#hint { color:var(--sub); font-weight:400 }
+#proof { margin-top:16px }
+#proof summary { margin-left:-10px; width:fit-content; color:var(--green) }
+footer { border-top:1px solid var(--line); padding:14px var(--pad) 18px }
+#hint { margin-bottom:8px }
+.actions { flex-direction:row-reverse }
+#other { margin-left:-10px }
+#flip { min-width:9em }
+@media (max-width:680px) {
+  .intro { align-items:stretch; flex-direction:column; gap:16px; padding:0 }
+  .cover { margin-bottom:18px }
+  .title { position:static; transform:none; color:var(--ink); margin-top:18px }
+  .title span { display:none }
+  h1 { font-size:32px }
+  .cover img { height:clamp(128px,37vw,210px) }
+  .intro strong { font-size:20px }
+  #values { font-size:18px }
+  #cue { font-size:18px }
+}
+@media (max-width:520px) {
+  body { font-size:16px }
+  dialog { height:min(640px,100%); height:min(640px,100dvh) }
+  #values div { grid-template-columns:repeat(2,1fr) }
+  #values { margin:12px 0 6px }
+  #values div + div { border-top:1px solid var(--line); margin-top:6px; padding-top:6px }
+  #cue { margin:10px 0 }
+  #pairs { flex-direction:column; font-size:19px; gap:3px; margin:12px 0 10px }
+  #sum { font-size:22px }
+  footer { padding-block:10px }
+  #flip { min-width:0; padding:11px 18px }
+  .actions { gap:4px }
+  #other { padding-inline:10px }
+}
+@media (max-height:540px) {
+  main { margin-top:8px }
+  .cover { margin:6px 0 8px }
+  .cover img { display:none }
+  .title { position:static; transform:none; color:var(--ink); margin-top:8px }
+  .title span { display:none }
+  h1 { font-size:28px }
+  .keys { margin-top:14px }
+  header.row,footer { padding-block:4px }
+  #body { padding-block:10px }
+  #hint { margin-bottom:2px }
+}
+@media (max-height:540px) and (min-width:521px) {
+  .cover img { display:block; height:clamp(100px,29vh,148px); object-position:78% 32% }
+  .title { position:absolute; color:white; transform:translateY(-50%); margin-top:0 }
+  .intro { flex-direction:row; align-items:center }
+  #body { padding-block:6px }
+  h2 { font-size:22px }
+  #values { margin:4px 0; font-size:18px; line-height:1.4 }
+  #values div + div { margin-top:1px }
+  #cue { margin:4px 0 8px; font-size:18px; line-height:1.4 }
+  textarea { min-height:52px; height:60px; padding:6px 10px }
+  #pairs,#sum,#trial,#proof { margin:5px 0 }
+}
+</style>
+</head>
+<body>
+<main>
+  <div class="row">
+    <strong class="brand">
+      <svg viewBox="0 0 40 40" aria-hidden="true"><path d="M1 11 20 2 39 11 20 20Z" fill="currentColor"/><path d="m2 18 18 9 18-9M2 26l18 9 18-9" fill="none" stroke="currentColor" stroke-width="3.5"/></svg>
+      AnkiForge AI
+    </strong>
+    <button id="theme">深色</button>
+  </div>
+  <section class="cover">
+    <img src="data:image/png;base64,__MOON_PNG__" alt="">
+    <div class="title"><span>信号与系统</span><h1>离散卷积</h1></div>
+  </section>
+  <div class="intro row">
+    <div>
+      <strong>三道题，试试两种问法</strong>
+      <p>离线试答，不保存，不写入 Anki。</p>
+    </div>
+    <button id="preview" class="primary">开始试答<span aria-hidden="true">→</span></button>
+  </div>
+  <details class="keys">
+    <summary>键盘操作</summary>
+    <p>输入后按 Tab，再按空格翻面。按 Esc 关闭并清空试答。</p>
+  </details>
+</main>
+<dialog id="exercise" aria-labelledby="lesson">
+  <header class="row">
+    <span id="position"></span>
+    <span id="method"></span>
+    <button id="close">关闭</button>
+  </header>
+  <div id="body">
+    <section id="question">
+      <h2 id="lesson" tabindex="-1">求离散线性卷积 <span class="math">(x ∗ h)[<span id="n"></span>]</span></h2>
+      <div id="values" class="math"></div>
+      <p>其余样本均为零。</p>
+      <p id="cue"></p>
+      <textarea id="reply" rows="2" aria-label="临时试答" aria-describedby="cue" spellcheck="false"
+        autocomplete="off" autocorrect="off" autocapitalize="off" placeholder="写下你的计算（可留空）"></textarea>
+    </section>
+    <section id="answer" hidden>
+      <h2 id="result" tabindex="-1"></h2>
+      <div id="pairs" class="math"></div>
+      <p id="sum"></p>
+      <p id="key"></p>
+      <div id="trial" hidden>
+        <strong>我的试答</strong>
+        <blockquote id="mine" dir="auto"></blockquote>
+      </div>
+      <details id="proof"><summary>查看推导</summary><p id="working"></p></details>
+    </section>
+  </div>
+  <footer>
+    <p id="hint" hidden>换题或关闭会清空试答。</p>
+    <div class="actions row">
+      <button id="flip" class="primary">显示答案</button>
+      <button id="other">换题 · 试新问法</button>
+    </div>
+  </footer>
+</dialog>
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const dialog = byId("exercise");
+const reply = byId("reply");
+const systemTheme = matchMedia("(prefers-color-scheme: dark)");
+function setTheme(dark) {
+  document.documentElement.dataset.color = dark ? "dark" : "light";
+  byId("theme").textContent = dark ? "浅色" : "深色";
+}
+setTheme(systemTheme.matches);
+byId("theme").onclick = () => setTheme(document.documentElement.dataset.color !== "dark");
+
+const samples = [
+  {n:2, x:[[-4,-2],[-1,-4],[0,2],[1,4]], h:[[1,1],[3,4],[4,-4],[6,-4]]},
+  {n:3, x:[[-4,-2],[-1,-4],[0,2],[1,4]], h:[[1,1],[3,4],[4,-4],[6,-4]]},
+  {n:2, x:[[-3,-2],[-1,3],[0,4],[2,-1]], h:[[2,4],[3,-3],[5,-2],[6,4]]}
+];
+let index = 0;
+const number = v => String(v).replace("-", "−");
+const factor = v => v < 0 ? "(" + number(v) + ")" : number(v);
+function span(text) {
+  const el = document.createElement("span");
+  el.textContent = text;
+  return el;
+}
+function values(letter, samples) {
+  const line = document.createElement("div");
+  for (const [i,v] of samples) line.append(span(letter + "[" + number(i) + "] = " + number(v)));
+  return line;
+}
+function solution({n,x,h}, once) {
+  const response = new Map(h);
+  const terms = x.map(([i,a]) => {
+    const j = n-i, b = response.get(j) ?? 0;
+    return {i,j,a,b,value:a*b};
+  });
+  const pairs = terms.filter(term => term.value !== 0);
+  const missing = terms.find(term => term.a !== 0 && term.b === 0);
+  const total = pairs.reduce((sum,term) => sum+term.value, 0);
+  byId("result").textContent = "下标配对　i + j = " + n;
+  byId("pairs").replaceChildren(...pairs.map(({i,j,value}) =>
+    span("(" + number(i) + ", " + number(j) + ") → " + number(value))));
+  byId("sum").textContent = pairs.map(({value},pos) =>
+    pos ? (value < 0 ? " − " : " + ") + Math.abs(value) : number(value)
+  ).join("") + " = " + number(total);
+  byId("key").hidden = once;
+  byId("key").textContent = once ? "" :
+    "x[" + number(missing.i) + "] 没有贡献，因为 h[" + number(missing.j) + "] = 0。";
+  byId("working").textContent = "固定输入下标 i，查找 h[" + n + " − i]。\n" +
+    pairs.map(({i,j,a,b,value}) => "x[" + number(i) + "] h[" + number(j) + "] = " +
+      factor(a) + " × " + factor(b) + " = " + number(value)).join("\n");
+}
+function showSide(back) {
+  byId("answer").hidden = !back;
+  byId("question").hidden = back;
+  byId("trial").hidden = !reply.value.trim();
+  byId("mine").textContent = back ? reply.value : "";
+  byId("flip").textContent = back ? "回看题目" : "显示答案";
+  const heading = back ? "result" : "lesson";
+  dialog.setAttribute("aria-labelledby", heading);
+  byId("body").scrollTop = 0;
+  byId(heading).focus({preventScroll:true});
+}
+function clearReply() {
+  reply.value = "";
+  byId("mine").textContent = "";
+  byId("hint").hidden = true;
+}
+function question(next) {
+  clearReply();
+  index = next;
+  const {n,x,h} = samples[index], once = index === 1;
+  byId("position").textContent = (index+1) + " / " + samples.length;
+  byId("n").textContent = n;
+  byId("values").replaceChildren(values("x",x), values("h",h));
+  byId("method").textContent = once ? "仅此题 · 先列下标对" : "找出零贡献";
+  byId("cue").textContent = (once ? "按 x 的下标递增，" : "") +
+    "列出乘积不为零的下标对（x 在前），写出各项乘积和总和。" +
+    (once ? "" : "举例说明一个非零输入为何没有贡献。");
+  byId("other").textContent = ["换题 · 试新问法", "下一题 · 原问法", "再练第一题"][index];
+  byId("proof").open = false;
+  solution(samples[index], once);
+  showSide(false);
+}
+byId("preview").onclick = () => {
+  if (!dialog.open) dialog.showModal();
+  question(0);
+};
+byId("close").onclick = () => dialog.close();
+dialog.onclose = () => {
+  clearReply();
+  byId("preview").focus({preventScroll:true});
+};
+window.addEventListener("pagehide", clearReply);
+reply.oninput = () => { byId("hint").hidden = !reply.value; };
+byId("flip").onclick = () => showSide(byId("answer").hidden);
+byId("other").onclick = () => question((index+1)%samples.length);
+
+// Native buttons and text editing keep their own key handling. Only a focused
+// heading gets a Space shortcut, and only on the initial keydown.
+document.addEventListener("keydown", event => {
+  if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+  if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+  const space = event.key === " " || event.code === "Space";
+  if (!space && event.key !== "Enter") return;
+  if (event.repeat && event.target.matches("button,summary")) event.preventDefault();
+  if (space && dialog.open && event.target.matches("h2")) {
+    event.preventDefault();
+    if (!event.repeat) byId("flip").click();
+  }
+});
+</script>
+</body>
+</html>

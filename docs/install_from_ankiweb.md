@@ -1,7 +1,5 @@
-# AnkiWeb Installation Guide Moved
+# Install or update AnkiForge AI
 
-The current bilingual installation guide is [Installation from AnkiWeb](installation_ankiweb.md).
+Open **Tools → Add-ons** in Anki Desktop. Choose **Get Add-ons** and enter `1227582295`. If already installed through AnkiWeb, use **Check for Updates**. Restart Anki. Keep one copy enabled.
 
-当前双语安装指南已迁移到：[通过 AnkiWeb 安装](installation_ankiweb.md)。
-
-Add-on code / 插件代码：`1227582295`
+[安装、更新、备份与回退](installation_ankiweb.md) · [English guide](../README.en.md)

@@ -104,7 +104,7 @@ thread 或 async 策略。
 
 ## 离线 Smoke 验收
 
-`tests/test_ai_provider_smoke_pipeline.py` 使用中文 Markdown fixture 和内存 fake
+`tests/providers/test_ai_provider_smoke_pipeline.py` 使用中文 Markdown fixture 和内存 fake
 opener，覆盖以下链路：
 
 ```text

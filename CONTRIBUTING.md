@@ -11,6 +11,8 @@ Thank you for helping build a trustworthy local Anki card workbench. By particip
 
 ## Code contributions
 
+Start with the [source map and reproducible build instructions](docs/maintenance.md). Keep public names and serialized formats stable. Use synthetic material in test fixtures.
+
 Keep changes focused, preserve public interfaces where practical, and add tests before implementation for new behavior. Pure-Python pipeline logic should remain deterministic and testable without Anki, a provider, or network access. UI code should expose short user messages rather than tracebacks, internal IDs, or raw quality scores.
 
 Do not introduce automatic AI calls, automatic Anki writes, note/card deletion, note-type mutation, field creation, unrelated collection reads, background networking, or credential persistence.
@@ -19,7 +21,7 @@ Do not introduce automatic AI calls, automatic Anki writes, note/card deletion, 
 
 Use plain language, keep Chinese and English meaning aligned, and link to a single canonical guide rather than copying the same policy into several files. Documentation must distinguish implemented behavior, manual acceptance requirements, and future roadmap items.
 
-Describe capabilities and limitations literally. Do not imply that generation replaces review, that PDF text is extracted, that third-party data handling is controlled by the add-on, or that the workflow can run unattended. Quality feedback is assistive; the user remains responsible for final cards.
+Describe capabilities and limitations literally. Do not imply that generation replaces review, that all PDF text or page layouts can be recovered, that third-party data handling is controlled by the add-on, or that the workflow can run unattended. Quality feedback is assistive; the user remains responsible for final cards.
 
 ## Card-quality fixture contributions
 
