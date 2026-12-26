@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+
 jobs:
   verify:
     strategy:
@@ -20,4 +26,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: python -m unittest discover
       - run: python -m compileall -q .
+      - name: Verify the committed add-on and Skills against source
+        if: github.event_name == 'push' && matrix.python-version == '3.13'
+        run: python scripts/build_ankiaddon.py --check
       - run: python scripts/build_ankiaddon.py
